@@ -4,7 +4,9 @@
 //! On Linux a tray icon can only show a menu: Tauri gets no click events from
 //! it, so the menu, not a click, is how the panel is shown.
 
+use crate::PanelMode;
 use keepsecretssafe::agent;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
@@ -16,6 +18,26 @@ pub fn show(app: &AppHandle) {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
+    }
+}
+
+/// Turns the panel into the ordinary window: a frame, resizable, in the
+/// taskbar, and it stays until closed. The tray icon stays, and its menu
+/// still shows and hides the window.
+pub fn become_window(app: &AppHandle) {
+    if let Some(mode) = app.try_state::<PanelMode>() {
+        if !mode.is_on() {
+            return;
+        }
+        mode.0.store(false, Ordering::Relaxed);
+    }
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_decorations(true);
+        let _ = window.set_always_on_top(false);
+        let _ = window.set_skip_taskbar(false);
+        let _ = window.set_resizable(true);
+        let _ = window.set_size(LogicalSize::new(900.0, 620.0));
+        let _ = window.center();
     }
 }
 

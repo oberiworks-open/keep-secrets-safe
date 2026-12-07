@@ -219,14 +219,14 @@ pub fn rename(store: String, from: String, to: String) -> Result<Vec<String>, St
 /// Whether kssui was started with `--panel`.
 #[tauri::command]
 pub fn is_panel(mode: State<PanelMode>) -> bool {
-    mode.0
+    mode.is_on()
 }
 
 /// Hides the panel (Esc, in the window). It does not lock: the agent's own
 /// timer does that.
 #[tauri::command]
 pub fn hide_panel(window: tauri::WebviewWindow, mode: State<PanelMode>) {
-    if mode.0 {
+    if mode.is_on() {
         let _ = window.hide();
     }
 }
