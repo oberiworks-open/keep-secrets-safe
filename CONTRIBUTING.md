@@ -2,6 +2,24 @@
 
 Thanks for helping. Changes come in as pull requests against `main`.
 
+## Licence and sign-off
+
+KeepSecretsSafe is open source under the [Apache License 2.0](LICENSE). The
+copyright is held by OberiWorks Ltd and the contributors (see [NOTICE](NOTICE)).
+Versions released up to 0.14.0 were under the BSD 3-Clause licence and stay
+under it.
+
+Every commit needs a `Signed-off-by` line, added with `git commit -s`:
+
+```
+Signed-off-by: Your Name <you@example.com>
+```
+
+It says you have read and agree to the
+[Developer Certificate of Origin 1.1](https://developercertificate.org/): that
+you wrote the change or have the right to submit it, and that you submit it
+under this project's licence. You keep the copyright in your work.
+
 ## Commits
 
 Every commit is a [conventional commit](https://www.conventionalcommits.org/):

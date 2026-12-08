@@ -469,3 +469,8 @@ pre-commit install --hook-type pre-commit --hook-type pre-push
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md): conventional commits, branch names, and how a release is made.
+
+## Licence
+
+Apache License 2.0: see [LICENSE](LICENSE) and [NOTICE](NOTICE). Versions up to 0.14.0
+were released under the BSD 3-Clause licence and stay under it.
