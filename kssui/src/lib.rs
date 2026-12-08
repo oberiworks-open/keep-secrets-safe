@@ -13,7 +13,13 @@ use tauri::Manager;
 use tauri_plugin_window_state::StateFlags;
 
 /// Whether `--panel` was given. Managed as state so commands can read it.
-pub struct PanelMode(pub bool);
+pub struct PanelMode(pub std::sync::atomic::AtomicBool);
+
+impl PanelMode {
+    pub fn is_on(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
 
 /// What to print instead of opening a window, if the command line asks for it.
 /// Answered before Tauri starts, so it works with no display.
@@ -47,7 +53,12 @@ pub fn run() {
     let mut builder = tauri::Builder::default()
         // A second `kssui` raises the one that is running instead of starting
         // another that would hold the same store open twice.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        // A plain launch while the panel runs turns it into the ordinary
+        // window, rather than hand you a borderless panel that hides on click.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !args.iter().any(|a| a == "--panel") {
+                panel::become_window(app);
+            }
             panel::show(app);
         }));
     // The window comes back at the size and place it was left. Not the panel,
@@ -61,7 +72,7 @@ pub fn run() {
         );
     }
     builder
-        .manage(PanelMode(panel))
+        .manage(PanelMode(std::sync::atomic::AtomicBool::new(panel)))
         .invoke_handler(tauri::generate_handler![
             commands::status,
             commands::unlock,
@@ -91,7 +102,7 @@ pub fn run() {
             let Some(mode) = window.app_handle().try_state::<PanelMode>() else {
                 return;
             };
-            if !mode.0 {
+            if !mode.is_on() {
                 return;
             }
             match event {
