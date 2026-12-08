@@ -10,7 +10,9 @@
 //! The agent never hands out the key. A client sends an age file and gets
 //! the plaintext back, over a socket in `$XDG_RUNTIME_DIR/kss/` (directory
 //! 0700, socket 0600). The agent makes itself non-dumpable (no ptrace, no
-//! core dumps) and locks its memory, the key included, out of swap.
+//! core dumps) and locks the memory that holds the key out of swap. Only those
+//! pages are locked, so it fits under the default `RLIMIT_MEMLOCK`; `kss unlock`
+//! says so when the system refuses.
 
 use crate::crypto::{ask_and_open_key, decrypt_with, open_key_file, parse_key, Plain};
 
@@ -32,6 +34,7 @@ const DECRYPT: u8 = b'D';
 const STATUS: u8 = b'S';
 const LOCK: u8 = b'L';
 const PUBLIC: u8 = b'P';
+const MEMLOCK: u8 = b'M';
 /// The largest message either side accepts.
 const MAX_FRAME: usize = 256 << 20;
 
@@ -183,6 +186,14 @@ pub fn remaining() -> Option<Duration> {
     Some(Duration::from_secs(u64::from_be_bytes(bytes)))
 }
 
+/// Whether the agent managed to lock the key's memory out of swap, if one is
+/// running.
+pub fn key_memory_locked() -> Option<bool> {
+    request(MEMLOCK, b"")
+        .ok()
+        .map(|body| body.first() == Some(&1))
+}
+
 /// The public keys of the key the agent holds, if one is running.
 pub fn public_keys() -> Vec<String> {
     request(PUBLIC, b"")
@@ -312,7 +323,11 @@ fn start(text: Zeroizing<String>, timeout: Option<&str>) -> Result<Vec<String>, 
 
     for _ in 0..50 {
         if is_running() {
-            return Ok(vec![format!("unlocked; locks in {}", human(after))]);
+            let mut lines = vec![format!("unlocked; locks in {}", human(after))];
+            if key_memory_locked() == Some(false) {
+                lines.push(NOT_LOCKED.to_string());
+            }
+            return Ok(lines);
         }
         if let Ok(Some(status)) = child.try_wait() {
             let mut why = String::new();
@@ -331,6 +346,10 @@ fn start(text: Zeroizing<String>, timeout: Option<&str>) -> Result<Vec<String>, 
     Err("the agent did not start".to_string())
 }
 
+/// What `kss unlock` warns when the system refuses to lock the key's memory.
+const NOT_LOCKED: &str = "warning: the system would not lock the key's memory, so it could be \
+     written to swap while unlocked (the limit is `ulimit -l`; encrypted swap also covers this)";
+
 // ---- the agent itself -----------------------------------------------------
 
 type Keys = Arc<Mutex<Option<Vec<age::x25519::Identity>>>>;
@@ -346,7 +365,7 @@ fn shut(keys: &Keys, socket: &Path) -> ! {
 }
 
 /// One request. Returns whether to lock afterwards.
-fn handle(stream: &mut UnixStream, keys: &Keys, lock_at: u64) -> bool {
+fn handle(stream: &mut UnixStream, keys: &Keys, lock_at: u64, locked: bool) -> bool {
     let Ok((op, body)) = read_frame(stream) else {
         return false;
     };
@@ -366,6 +385,10 @@ fn handle(stream: &mut UnixStream, keys: &Keys, lock_at: u64) -> bool {
                 Ok(plain) => write_frame(stream, OK, &plain),
                 Err(e) => write_frame(stream, ERR, e.as_bytes()),
             };
+            false
+        }
+        MEMLOCK => {
+            let _ = write_frame(stream, OK, &[u8::from(locked)]);
             false
         }
         PUBLIC => {
@@ -403,6 +426,20 @@ fn fail(why: &str) -> ExitCode {
     ExitCode::FAILURE
 }
 
+/// Locks the pages holding `len` bytes at `ptr` into memory, so they are never
+/// written to swap. Whole pages, so a little else on them is locked too.
+/// Whether it worked: a limit lower than that is refused.
+fn lock_pages(ptr: *const u8, len: usize) -> bool {
+    // SAFETY: sysconf and mlock take no pointers they would write through; mlock
+    // only pins the pages, and ours are mapped.
+    unsafe {
+        let page = libc::sysconf(libc::_SC_PAGESIZE).max(4096) as usize;
+        let start = ptr as usize & !(page - 1);
+        let end = (ptr as usize + len + page - 1) & !(page - 1);
+        libc::mlock(start as *const libc::c_void, end - start) == 0
+    }
+}
+
 pub fn serve(lock_at: u64) -> ExitCode {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     // SAFETY: plain libc calls on this process, no pointers involved.
@@ -412,7 +449,11 @@ pub fn serve(lock_at: u64) -> ExitCode {
         libc::prctl(libc::PR_SET_DUMPABLE, zero, zero, zero, zero);
         libc::signal(libc::SIGHUP, libc::SIG_IGN);
     }
-    let mut text = Zeroizing::new(String::new());
+    // The key's text is read into memory that is locked first, so it is never
+    // on a page that could be written to swap. The key file's text is far
+    // under this size, so the buffer is not moved.
+    let mut text = Zeroizing::new(String::with_capacity(1024));
+    let mut locked = lock_pages(text.as_ptr(), text.capacity());
     if std::io::stdin().read_to_string(&mut text).is_err() {
         return fail("cannot read the key from stdin");
     }
@@ -421,12 +462,12 @@ pub fn serve(lock_at: u64) -> ExitCode {
         Err(e) => return fail(&e),
     };
     drop(text);
-    // Keep what is in memory now (the key) out of swap. Best effort: a low
-    // RLIMIT_MEMLOCK refuses it, and the agent still works.
-    // SAFETY: no pointers; affects only this process's pages.
-    unsafe {
-        libc::mlockall(libc::MCL_CURRENT);
-    }
+    // And the parsed key. Best effort: a refusal is reported to `kss unlock`
+    // and the agent still works.
+    locked &= lock_pages(
+        ids.as_ptr().cast(),
+        std::mem::size_of_val(ids.as_slice()).max(1),
+    );
     let keys: Keys = Arc::new(Mutex::new(Some(ids)));
 
     let socket = match socket_path() {
@@ -478,7 +519,7 @@ pub fn serve(lock_at: u64) -> ExitCode {
     for stream in listener.incoming() {
         let Ok(mut stream) = stream else { continue };
         let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
-        if handle(&mut stream, &keys, lock_at) {
+        if handle(&mut stream, &keys, lock_at, locked) {
             shut(&keys, &socket);
         }
     }
@@ -493,6 +534,22 @@ mod tests {
     fn a_front_end_that_is_not_kss_starts_the_agent_through_kss() {
         // The test binary is not called `kss` and has no `kss` beside it.
         assert_eq!(agent_program().unwrap(), PathBuf::from("kss"));
+    }
+
+    #[test]
+    fn a_small_buffer_can_be_locked_under_the_default_limit() {
+        // Only meaningful where the limit allows a page; a container may forbid it.
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: fills the struct we pass.
+        unsafe { libc::getrlimit(libc::RLIMIT_MEMLOCK, &mut limit) };
+        if limit.rlim_cur < 64 * 1024 {
+            return;
+        }
+        let buffer = [0u8; 100];
+        assert!(lock_pages(buffer.as_ptr(), buffer.len()));
     }
 
     #[test]
