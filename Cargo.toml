@@ -11,7 +11,7 @@ name = "keepsecretssafe"
 authors = ["github.com/mrdoodles"]
 version = "0.1.0"
 repository = "https://github.com/oberiworks-open/KeepSecretsSafe"
-license = "BSD-3-Clause"
+license = "Apache-2.0"
 edition = "2021"
 description = "kss: files kept age-encrypted in a local store, optionally backed by git"
 

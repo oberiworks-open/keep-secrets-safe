@@ -25,7 +25,7 @@ printf '#!/bin/sh\nexit 0\n' > "$work/fake"
 mkdir "$work/unpacked"
 tar -xzf "$work/out/keepsecretssafe-1.2.3-x86_64-linux.tar.gz" -C "$work/unpacked"
 bundle="$work/unpacked/keepsecretssafe-1.2.3"
-for f in kss kssui install.sh uninstall.sh RELEASE_NOTES.md LICENSE README.md kssui.desktop kssui.png; do
+for f in kss kssui install.sh uninstall.sh RELEASE_NOTES.md LICENSE NOTICE README.md kssui.desktop kssui.png; do
   check "the bundle holds $f" test -f "$bundle/$f"
 done
 
