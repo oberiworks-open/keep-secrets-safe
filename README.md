@@ -270,8 +270,15 @@ The agent listens on a socket in `$XDG_RUNTIME_DIR/kss/` that only you can
 open, and it never hands the key out: other `kss` commands send it an
 encrypted file and get the plaintext back. While it is running, any process
 of yours can do the same. That is the trade-off ssh-agent makes, and the
-timeout limits it. The agent can't be inspected with ptrace, doesn't write
-core dumps, and keeps its memory out of swap where the system allows.
+timeout limits it. The agent can't be inspected with ptrace and doesn't write
+core dumps.
+
+**What is and is not kept out of swap.** The agent locks the memory that holds
+the key (a page or two, so it fits under the default `ulimit -l`). It does not
+lock all of its memory: a secret being decrypted, and short-lived copies made
+while decrypting, are not covered, so they could reach swap in principle. If the
+system refuses to lock the key's memory, `kss unlock` still unlocks and warns
+you. Encrypted swap, or a higher `ulimit -l`, covers it.
 
 The screen-lock, sleep and shutdown signals come from D-Bus (logind and the
 desktop's screensaver service). Where there is no D-Bus, such as over ssh,
