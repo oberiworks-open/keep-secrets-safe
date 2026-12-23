@@ -23,6 +23,8 @@ type Earlier = (String, Result<Vec<PastValue>, String>);
 enum Ask {
     Update(String),
     Delete(String),
+    /// Type a value for this password.
+    Edit(String),
 }
 
 /// Everything the region's parts share.
@@ -103,6 +105,7 @@ pub fn Passwords(
 
     let on_update = Callback::new(move |entry: String| ask.set(Some(Ask::Update(entry))));
     let on_delete = Callback::new(move |entry: String| ask.set(Some(Ask::Delete(entry))));
+    let on_edit = Callback::new(move |entry: String| ask.set(Some(Ask::Edit(entry))));
     let on_history = Callback::new(move |entry: String| {
         let (store, name) = (in_use(), shared.name.get_value());
         spawn_local(async move {
@@ -130,6 +133,14 @@ pub fn Passwords(
         });
     });
 
+    let do_edit = Callback::new(move |(entry, value): (String, String)| {
+        ask.set(None);
+        let (store, name) = (in_use(), shared.name.get_value());
+        spawn_local(async move {
+            shared.changed(api::entry_set(&store, &name, &entry, &value).await);
+        });
+    });
+
     let do_delete = Callback::new(move |entry: String| {
         ask.set(None);
         let (store, name) = (in_use(), shared.name.get_value());
@@ -138,9 +149,15 @@ pub fn Passwords(
         });
     });
 
-    let create = Callback::new(move |entry: String| {
+    // A password typed in the dialog is used, else the one on show.
+    let create = Callback::new(move |(entry, typed): (String, String)| {
         naming.set(false);
-        let Some(value) = shared.password() else {
+        let value = if typed.is_empty() {
+            shared.password()
+        } else {
+            Some(typed)
+        };
+        let Some(value) = value else {
             shared
                 .error
                 .set(Some("there is no generated password to use".into()));
@@ -201,6 +218,7 @@ pub fn Passwords(
                                     shared
                                     entry=item.0
                                     on_update
+                                    on_edit
                                     on_delete
                                     on_history
                                 />
@@ -233,6 +251,17 @@ pub fn Passwords(
                                 label="Replace"
                                 danger=false
                                 on_yes=Callback::new(move |_| do_update.run(go.clone()))
+                                on_no=Callback::new(move |_| ask.set(None))
+                            />
+                        }
+                            .into_any()
+                    }
+                    Ask::Edit(entry) => {
+                        let go = entry.clone();
+                        view! {
+                            <ValueDialog
+                                entry
+                                on_yes=Callback::new(move |v| do_edit.run((go.clone(), v)))
                                 on_no=Callback::new(move |_| ask.set(None))
                             />
                         }
@@ -387,6 +416,7 @@ fn Row(
     shared: Shared,
     entry: String,
     on_update: Callback<String>,
+    on_edit: Callback<String>,
     on_delete: Callback<String>,
     on_history: Callback<String>,
 ) -> impl IntoView {
@@ -454,6 +484,9 @@ fn Row(
                 <div class="relative flex flex-wrap items-center gap-2">
                     <button class=BTN on:click=copy>
                         "Copy"
+                    </button>
+                    <button class=BTN on:click=move |_| on_edit.run(entry.get_value())>
+                        "Edit"
                     </button>
                     <button class=BTN on:click=move |_| on_update.run(entry.get_value())>
                         "Update"
@@ -552,10 +585,11 @@ fn History(
 #[component]
 fn NameDialog(
     taken: Signal<Vec<String>>,
-    on_yes: Callback<String>,
+    on_yes: Callback<(String, String)>,
     on_no: Callback<()>,
 ) -> impl IntoView {
     let name = RwSignal::new(String::new());
+    let typed = RwSignal::new(String::new());
     let input = NodeRef::<leptos::html::Input>::new();
     let open = expect_context::<DialogOpen>().0;
     open.set(true);
@@ -587,8 +621,9 @@ fn NameDialog(
     let submit = move |ev: leptos::ev::SubmitEvent| {
         ev.prevent_default();
         let text = name.get_untracked();
-        if problem().is_none() && !text.is_empty() {
-            on_yes.run(text);
+        let value = typed.get_untracked();
+        if problem().is_none() && !text.is_empty() && value_problem(&value).is_none() {
+            on_yes.run((text, value));
         }
     };
 
@@ -614,6 +649,21 @@ fn NameDialog(
                     on:input:target=move |ev| name.set(ev.target().value())
                 />
                 {move || problem().map(|e| view! { <p class=format!("mt-1 {ERROR}") role="alert">{e}</p> })}
+                <label for="password-typed" class="mb-1 mt-3 block text-sm font-medium">
+                    "Password (optional: leave empty to use the one on show)"
+                </label>
+                <input
+                    id="password-typed"
+                    type="password"
+                    class=FIELD
+                    autocomplete="off"
+                    prop:value=move || typed.get()
+                    on:input:target=move |ev| typed.set(ev.target().value())
+                />
+                {move || {
+                    value_problem(&typed.get())
+                        .map(|e| view! { <p class=format!("mt-1 {ERROR}") role="alert">{e}</p> })
+                }}
                 <div class="mt-4 flex justify-end gap-2">
                     <button type="button" class=BTN on:click=move |_| on_no.run(())>
                         "Cancel"
@@ -621,9 +671,108 @@ fn NameDialog(
                     <button
                         type="submit"
                         class=PRIMARY
-                        disabled=move || name.get().is_empty() || problem().is_some()
+                        disabled=move || {
+                            name.get().is_empty() || problem().is_some()
+                                || value_problem(&typed.get()).is_some()
+                        }
                     >
                         "Create"
+                    </button>
+                </div>
+            </form>
+        </div>
+    }
+}
+
+/// Why a typed password cannot be kept, if it cannot. Empty is allowed here
+/// where it means "use the one on show"; the Edit dialog refuses it itself.
+fn value_problem(text: &str) -> Option<String> {
+    if text.is_empty() {
+        None
+    } else {
+        kssui_model::secret::check_value(text).err()
+    }
+}
+
+/// A password typed by hand, for one that is already there.
+#[component]
+fn ValueDialog(entry: String, on_yes: Callback<String>, on_no: Callback<()>) -> impl IntoView {
+    let value = RwSignal::new(String::new());
+    let seen = RwSignal::new(false);
+    let input = NodeRef::<leptos::html::Input>::new();
+    let open = expect_context::<DialogOpen>().0;
+    open.set(true);
+    on_cleanup(move || open.set(false));
+    Effect::new(move |_| {
+        if let Some(field) = input.get() {
+            let _ = field.focus();
+        }
+    });
+    let esc = window_event_listener(leptos::ev::keydown, move |ev| {
+        if ev.key() == "Escape" {
+            on_no.run(());
+        }
+    });
+    on_cleanup(move || esc.remove());
+
+    let problem = move || {
+        let text = value.get();
+        (!text.is_empty())
+            .then(|| kssui_model::secret::check_value(&text).err())
+            .flatten()
+    };
+    let submit = move |ev: leptos::ev::SubmitEvent| {
+        ev.prevent_default();
+        let text = value.get_untracked();
+        if !text.is_empty() && problem().is_none() {
+            on_yes.run(text);
+        }
+    };
+    let label = format!("Set the password '{entry}'");
+
+    view! {
+        <div class="fixed inset-0 z-10 flex items-center justify-center bg-black/50">
+            <form
+                role="dialog"
+                aria-modal="true"
+                aria-label=label
+                class="w-96 max-w-[90vw] rounded-lg border border-divider bg-surface p-4 text-fg shadow-xl"
+                on:submit=submit
+            >
+                <label for="password-value" class="mb-1 block text-sm font-medium">
+                    {label.clone()}
+                </label>
+                <input
+                    id="password-value"
+                    node_ref=input
+                    type=move || if seen.get() { "text" } else { "password" }
+                    class=FIELD
+                    autocomplete="off"
+                    prop:value=move || value.get()
+                    on:input:target=move |ev| value.set(ev.target().value())
+                />
+                <label class="mt-2 flex items-center gap-1 text-sm">
+                    <input
+                        type="checkbox"
+                        prop:checked=move || seen.get()
+                        on:change:target=move |ev| seen.set(ev.target().checked())
+                    />
+                    "Show what I type"
+                </label>
+                {move || problem().map(|e| view! { <p class=format!("mt-1 {ERROR}") role="alert">{e}</p> })}
+                <p class="mt-2 text-xs text-muted">
+                    "You can undo this until you close the secret."
+                </p>
+                <div class="mt-4 flex justify-end gap-2">
+                    <button type="button" class=BTN on:click=move |_| on_no.run(())>
+                        "Cancel"
+                    </button>
+                    <button
+                        type="submit"
+                        class=PRIMARY
+                        disabled=move || value.get().is_empty() || problem().is_some()
+                    >
+                        "Save"
                     </button>
                 </div>
             </form>
