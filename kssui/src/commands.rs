@@ -219,18 +219,6 @@ pub fn add(store: String, name: String, text: String) -> Result<Vec<String>, Str
     Ok(lines)
 }
 
-/// New contents for a secret that is already there.
-#[tauri::command]
-pub fn update(store: String, name: String, text: String) -> Result<Vec<String>, String> {
-    unlocked()?;
-    let (store, name) = (self::store(&store)?, clean(&name)?);
-    if !ops::exists(&store, &name)? {
-        return Err(format!("{}: not in the store", name.display()));
-    }
-    let (_, lines) = ops::put(&store, &name, text.as_bytes(), true)?;
-    Ok(lines)
-}
-
 /// Deletes a secret. The window asks "are you sure?" before it calls this.
 #[tauri::command]
 pub fn remove(store: String, name: String) -> Result<Vec<String>, String> {

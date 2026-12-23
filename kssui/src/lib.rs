@@ -84,7 +84,6 @@ pub fn run() {
             commands::list,
             commands::show,
             commands::add,
-            commands::update,
             commands::remove,
             commands::rename,
             commands::generate_password,

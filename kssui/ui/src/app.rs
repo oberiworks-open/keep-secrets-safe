@@ -2,7 +2,8 @@
 //! secrets once it is open.
 
 use crate::api;
-use kssui_model::{Shown, Status, Theme};
+use crate::passwords::Passwords;
+use kssui_model::{SecretView, Shown, Status, Theme};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos::wasm_bindgen::JsCast;
@@ -12,7 +13,7 @@ use std::time::Duration;
 /// Whether a confirmation is on screen, so Esc answers it rather than hiding
 /// the panel behind it.
 #[derive(Clone, Copy)]
-struct DialogOpen(RwSignal<bool>);
+pub(crate) struct DialogOpen(pub(crate) RwSignal<bool>);
 
 /// The stores there are, and the one chosen.
 #[derive(Clone, Copy)]
@@ -64,7 +65,7 @@ impl StoreChoice {
 #[derive(Clone, Copy)]
 struct InUse(StoredValue<String>);
 
-fn in_use() -> String {
+pub(crate) fn in_use() -> String {
     expect_context::<InUse>().0.get_value()
 }
 
@@ -424,12 +425,12 @@ fn Locked(status: RwSignal<Status>) -> impl IntoView {
     }
 }
 
-const BTN: &str =
+pub(crate) const BTN: &str =
     "rounded border border-control px-3 py-1 text-sm hover:bg-hover disabled:opacity-50";
-const PRIMARY: &str = "rounded bg-accent px-3 py-1 text-sm font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50";
-const DANGER: &str = "rounded bg-danger px-3 py-1 text-sm font-medium text-on-danger hover:opacity-90 disabled:opacity-50";
-const FIELD: &str = "w-full rounded border border-control bg-surface px-3 py-1.5";
-const ERROR: &str = "break-words text-sm text-danger";
+pub(crate) const PRIMARY: &str = "rounded bg-accent px-3 py-1 text-sm font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50";
+pub(crate) const DANGER: &str = "rounded bg-danger px-3 py-1 text-sm font-medium text-on-danger hover:opacity-90 disabled:opacity-50";
+pub(crate) const FIELD: &str = "w-full rounded border border-control bg-surface px-3 py-1.5";
+pub(crate) const ERROR: &str = "break-words text-sm text-danger";
 
 /// What the right-hand side shows.
 #[derive(Clone, PartialEq)]
@@ -452,7 +453,7 @@ struct EditorActions {
 }
 
 /// Shows what the store said happened, for a few seconds.
-fn tell(notice: RwSignal<Option<String>>, lines: Vec<String>) {
+pub(crate) fn tell(notice: RwSignal<Option<String>>, lines: Vec<String>) {
     if lines.is_empty() {
         return;
     }
@@ -605,7 +606,7 @@ fn Open(status: RwSignal<Status>, store: String) -> impl IntoView {
     }
 }
 
-/// One secret, hidden until asked for, with what can be done to it.
+/// One secret: its passwords, then its notes, hidden until asked for.
 #[component]
 fn Secret(
     name: String,
@@ -614,10 +615,50 @@ fn Secret(
     notice: RwSignal<Option<String>>,
 ) -> impl IntoView {
     let name = StoredValue::new(name);
+    let store_name = StoredValue::new(in_use());
+    let view = RwSignal::new(SecretView::default());
+    // Whether the secret could be split into passwords and notes. A secret
+    // that is not text cannot, and falls back to being shown whole.
+    let loaded = RwSignal::new(None::<Result<(), String>>);
     let contents = RwSignal::new(None::<Result<Shown, String>>);
     let revealed = RwSignal::new(false);
     let confirming = RwSignal::new(false);
     let error = RwSignal::new(None::<String>);
+
+    {
+        let (store, name) = (store_name.get_value(), name.get_value());
+        spawn_local(async move {
+            match api::open_secret(&store, &name).await {
+                Ok(v) => {
+                    view.set(v);
+                    loaded.set(Some(Ok(())));
+                }
+                Err(e) => loaded.set(Some(Err(e))),
+            }
+        });
+    }
+    // What could be undone is forgotten when the secret is closed.
+    on_cleanup(move || {
+        let (store, name) = (store_name.get_value(), name.get_value());
+        spawn_local(async move {
+            let _ = api::close_secret(&store, &name).await;
+        });
+    });
+
+    // The notes when the secret is split, else the whole text as before.
+    let split = move || {
+        matches!(loaded.get_untracked(), Some(Ok(()))) && view.get_untracked().unsupported.is_none()
+    };
+    let fetch = move || {
+        let (store, name, split) = (in_use(), name.get_value(), split());
+        async move {
+            if split {
+                api::secret_notes(&store, &name).await.map(Shown::Text)
+            } else {
+                api::show(&store, &name).await
+            }
+        }
+    };
 
     // Fetch it only when revealed, so a secret you only looked at stays on
     // the other side of the boundary.
@@ -627,21 +668,30 @@ fn Secret(
             contents.set(None);
             return;
         }
-        let (store, name) = (in_use(), name.get_value());
+        let got = fetch();
         spawn_local(async move {
-            contents.set(Some(api::show(&store, &name).await));
+            contents.set(Some(got.await));
             revealed.set(true);
         });
     };
 
-    // Editing needs the text, so fetch it first if it is not already shown.
+    // Editing needs the notes, so fetch them first if they are not already shown.
     let edit = move |_| {
-        let (store, name) = (in_use(), name.get_value());
+        if view.get_untracked().unsupported.is_some() {
+            error.set(Some(
+                "The passwords in this secret cannot be read here, so it is not edited here. \
+                 Use `kss edit`."
+                    .to_string(),
+            ));
+            return;
+        }
+        let name = name.get_value();
         let have = contents.get_untracked();
+        let got = fetch();
         spawn_local(async move {
             let got = match have {
                 Some(Ok(shown)) => Ok(shown),
-                _ => api::show(&store, &name).await,
+                _ => got.await,
             };
             // Another secret may have been chosen while this one was fetched.
             if pane.try_get_untracked() != Some(Pane::View(name.clone())) {
@@ -676,43 +726,64 @@ fn Secret(
     view! {
         <h2 class="mb-3 break-all text-lg font-semibold">{move || name.get_value()}</h2>
         <div class="mb-3 flex flex-wrap gap-2">
-            <button class=BTN on:click=reveal>
-                {move || if revealed.get() { "Hide" } else { "Reveal" }}
-            </button>
-            <button class=BTN on:click=edit>
-                "Edit"
-            </button>
             <button class=BTN on:click=move |_| pane.set(Pane::Rename(name.get_value()))>
                 "Rename"
             </button>
             <button class=BTN on:click=move |_| confirming.set(true)>
-                "Delete"
+                "Delete secret"
             </button>
         </div>
         {move || error.get().map(|e| view! { <p class=ERROR role="alert">{e}</p> })}
-        {move || {
-            contents
-                .get()
-                .map(|result| match result {
-                    Ok(Shown::Text(text)) => {
-                        view! {
-                            <pre class="whitespace-pre-wrap break-all rounded border border-divider bg-hover p-3 font-mono text-sm">
-                                {text}
-                            </pre>
-                        }
-                            .into_any()
-                    }
-                    Ok(Shown::Binary { len }) => {
-                        view! {
-                            <p class="text-muted">
-                                {format!("Not text ({len} bytes), so it is not shown or edited here.")}
-                            </p>
-                        }
-                            .into_any()
-                    }
-                    Err(e) => view! { <p class=ERROR role="alert">{e}</p> }.into_any(),
-                })
+        {move || match loaded.get() {
+            Some(Ok(())) => {
+                view! {
+                    <section class="mb-5" aria-labelledby="passwords-heading">
+                        <h3 id="passwords-heading" class="mb-2 font-semibold">
+                            "Passwords"
+                        </h3>
+                        <Passwords name=name.get_value() view notice />
+                    </section>
+                }
+                    .into_any()
+            }
+            _ => ().into_any(),
         }}
+        <section aria-labelledby="notes-heading">
+            <h3 id="notes-heading" class="mb-2 font-semibold">
+                "Notes"
+            </h3>
+            <div class="mb-3 flex flex-wrap gap-2">
+                <button class=BTN on:click=reveal>
+                    {move || if revealed.get() { "Hide" } else { "Reveal" }}
+                </button>
+                <button class=BTN on:click=edit>
+                    "Edit"
+                </button>
+            </div>
+            {move || {
+                contents
+                    .get()
+                    .map(|result| match result {
+                        Ok(Shown::Text(text)) => {
+                            view! {
+                                <pre class="whitespace-pre-wrap break-all rounded border border-divider bg-hover p-3 font-mono text-sm">
+                                    {text}
+                                </pre>
+                            }
+                                .into_any()
+                        }
+                        Ok(Shown::Binary { len }) => {
+                            view! {
+                                <p class="text-muted">
+                                    {format!("Not text ({len} bytes), so it is not shown or edited here.")}
+                                </p>
+                            }
+                                .into_any()
+                        }
+                        Err(e) => view! { <p class=ERROR role="alert">{e}</p> }.into_any(),
+                    })
+            }}
+        </section>
         {move || {
             confirming
                 .get()
@@ -758,7 +829,7 @@ fn Editor(
         let (store, n, t) = (in_use(), name.get(), text.get());
         spawn_local(async move {
             let done = if editing {
-                api::update(&store, &n, &t).await
+                api::update_notes(&store, &n, &t).await.map(|c| c.notes)
             } else {
                 api::add(&store, &n, &t).await
             };
@@ -796,7 +867,7 @@ fn Editor(
 
     view! {
         <div class="flex h-full max-w-2xl flex-col gap-3">
-            <h2 class="text-lg font-semibold">{if editing { "Edit secret" } else { "New secret" }}</h2>
+            <h2 class="text-lg font-semibold">{if editing { "Edit notes" } else { "New secret" }}</h2>
             <label for="secret-name" class="-mb-2 text-sm font-medium">"Name"</label>
             <input
                 id="secret-name"
@@ -807,7 +878,9 @@ fn Editor(
                 on:input:target=move |ev| name.set(ev.target().value())
             />
             {move || error.get().map(|e| view! { <p class=ERROR role="alert">{e}</p> })}
-            <label for="secret-text" class="-mb-2 text-sm font-medium">"Contents"</label>
+            <label for="secret-text" class="-mb-2 text-sm font-medium">
+                {if editing { "Notes" } else { "Contents" }}
+            </label>
             <textarea
                 id="secret-text"
                 class="min-h-24 w-full flex-1 resize-none rounded border border-control bg-surface px-3 py-2 font-mono text-sm"
@@ -823,7 +896,7 @@ fn Editor(
                 .then(|| {
                     view! {
                         <Confirm
-                            message=format!("Replace what is in '{}' with this text?", name.get())
+                            message=format!("Replace the notes in '{}' with this text? The passwords are kept.", name.get())
                             label="Replace"
                             danger=false
                             on_yes=write
@@ -895,7 +968,7 @@ fn RenameForm(
 /// Focus moves to "Cancel", stays between the two buttons, and goes back to
 /// where it was once the question is answered.
 #[component]
-fn Confirm(
+pub(crate) fn Confirm(
     message: String,
     label: &'static str,
     danger: bool,

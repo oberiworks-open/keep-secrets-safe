@@ -9,7 +9,6 @@ const COMMANDS: &[&str] = &[
     "list",
     "show",
     "add",
-    "update",
     "remove",
     "rename",
     "generate_password",
