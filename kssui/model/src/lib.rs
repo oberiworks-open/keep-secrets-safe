@@ -1,6 +1,81 @@
 //! The words `kssui`'s window and backend share.
 
+pub mod secret;
+
 use serde::{Deserialize, Serialize};
+
+/// Which special characters a generated password may use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Special {
+    /// Letters and digits only.
+    None,
+    /// Only `- _ . ~`: they need no quoting in a shell, a URL or most forms.
+    #[default]
+    Safe,
+    /// The full set, `!@#$%^&*()-_=+[]{};:,.<>?/~`.
+    All,
+}
+
+/// What a generated password is made of.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GenerateOptions {
+    /// 8 to 128 characters.
+    pub length: u32,
+    pub letters: bool,
+    pub digits: bool,
+    pub special: Special,
+    /// Leave out `0 O 1 l I`, which are easy to misread.
+    pub no_lookalikes: bool,
+}
+
+impl Default for GenerateOptions {
+    fn default() -> Self {
+        GenerateOptions {
+            length: 20,
+            letters: true,
+            digits: true,
+            special: Special::Safe,
+            no_lookalikes: false,
+        }
+    }
+}
+
+/// A generated password, and a rough measure of its strength.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Generated {
+    pub password: String,
+    /// Length times log2 of the characters it is drawn from.
+    pub bits: u32,
+}
+
+/// A secret's passwords as the window may see them: names, never values.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecretView {
+    /// The password names, in order.
+    pub names: Vec<String>,
+    /// What Undo would undo ("update of 'github'"), while there is something.
+    pub undo: Option<String>,
+    /// Why the passwords cannot be changed here, if they cannot.
+    pub unsupported: Option<String>,
+    /// Whether the store is under git, so a deleted or replaced password can
+    /// still be found in its history.
+    pub git: bool,
+}
+
+/// What a change did: the secret as it is now, and what the store said.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Changed {
+    pub view: SecretView,
+    pub notes: Vec<String>,
+}
+
+/// A value a password had before.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PastValue {
+    /// When the change that ended it was committed.
+    pub date: String,
+    pub value: String,
+}
 
 /// Whether the store is open, and for how long.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

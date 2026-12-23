@@ -7,7 +7,9 @@
 //! behind a tray icon and shows a small borderless panel from its menu.
 
 mod commands;
+mod generate;
 mod panel;
+mod secrets;
 
 use tauri::Manager;
 use tauri_plugin_window_state::StateFlags;
@@ -73,6 +75,7 @@ pub fn run() {
     }
     builder
         .manage(PanelMode(std::sync::atomic::AtomicBool::new(panel)))
+        .manage(commands::UndoState::default())
         .invoke_handler(tauri::generate_handler![
             commands::status,
             commands::unlock,
@@ -84,6 +87,18 @@ pub fn run() {
             commands::update,
             commands::remove,
             commands::rename,
+            commands::generate_password,
+            commands::open_secret,
+            commands::close_secret,
+            commands::secret_notes,
+            commands::update_notes,
+            commands::entry_value,
+            commands::entry_add,
+            commands::entry_set,
+            commands::entry_delete,
+            commands::entry_undo,
+            commands::entry_history,
+            commands::removed_passwords,
             commands::is_panel,
             commands::hide_panel,
         ])
