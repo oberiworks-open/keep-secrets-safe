@@ -708,6 +708,24 @@ fn Secret(
         });
     };
 
+    // Passwords or Notes. Until chosen, a secret with passwords opens on them
+    // and any other on its notes.
+    let tab = RwSignal::new(None::<bool>);
+    let on_passwords = move || {
+        tab.get().unwrap_or_else(|| {
+            matches!(loaded.get(), Some(Ok(())))
+                && (!view.with(|v| v.names.is_empty()) || view.with(|v| v.unsupported.is_some()))
+        })
+    };
+    let choose = move |passwords: bool| {
+        tab.set(Some(passwords));
+        // Notes are put away on leaving them, as Hide does.
+        if passwords {
+            revealed.set(false);
+            contents.set(None);
+        }
+    };
+
     let delete = Callback::new(move |_: ()| {
         confirming.set(false);
         let (store, name) = (in_use(), name.get_value());
@@ -724,23 +742,50 @@ fn Secret(
     });
 
     view! {
-        <h2 class="mb-3 break-all text-lg font-semibold">{move || name.get_value()}</h2>
-        <div class="mb-3 flex flex-wrap gap-2">
-            <button class=BTN on:click=move |_| pane.set(Pane::Rename(name.get_value()))>
-                "Rename"
-            </button>
-            <button class=BTN on:click=move |_| confirming.set(true)>
-                "Delete secret"
-            </button>
+        <div class="mb-3 flex flex-wrap items-center gap-3 border-b border-divider pb-3">
+            <h2 class="break-all text-lg font-semibold">{move || name.get_value()}</h2>
+            <div class="flex gap-2">
+                <button class=BTN on:click=move |_| pane.set(Pane::Rename(name.get_value()))>
+                    "Rename"
+                </button>
+                <button class=BTN on:click=move |_| confirming.set(true)>
+                    "Delete"
+                </button>
+            </div>
         </div>
         {move || error.get().map(|e| view! { <p class=ERROR role="alert">{e}</p> })}
+        {move || {
+            // Wait until it is known whether there are passwords, so the
+            // window does not open on one tab and jump to the other.
+            let split = matches!(loaded.get(), Some(Ok(())));
+            split
+                .then(|| {
+                    view! {
+                        <div class="mb-3 flex gap-2" role="group" aria-label="Show">
+                            <button
+                                type="button"
+                                class=CHOICE
+                                aria-pressed=move || on_passwords().to_string()
+                                on:click=move |_| choose(true)
+                            >
+                                "Passwords"
+                            </button>
+                            <button
+                                type="button"
+                                class=CHOICE
+                                aria-pressed=move || (!on_passwords()).to_string()
+                                on:click=move |_| choose(false)
+                            >
+                                "Notes"
+                            </button>
+                        </div>
+                    }
+                })
+        }}
         {move || match loaded.get() {
             Some(Ok(())) => {
                 view! {
-                    <section class="mb-5" aria-labelledby="passwords-heading">
-                        <h3 id="passwords-heading" class="mb-2 font-semibold">
-                            "Passwords"
-                        </h3>
+                    <section class:hidden=move || !on_passwords() aria-label="Passwords">
                         <Passwords name=name.get_value() view notice />
                     </section>
                 }
@@ -748,17 +793,22 @@ fn Secret(
             }
             _ => ().into_any(),
         }}
-        <section aria-labelledby="notes-heading">
-            <h3 id="notes-heading" class="mb-2 font-semibold">
-                "Notes"
-            </h3>
-            <div class="mb-3 flex flex-wrap gap-2">
-                <button class=BTN on:click=reveal>
-                    {move || if revealed.get() { "Hide" } else { "Reveal" }}
-                </button>
-                <button class=BTN on:click=edit>
-                    "Edit"
-                </button>
+        <section
+            class:hidden=move || loaded.get().is_none() || on_passwords()
+            aria-labelledby="notes-heading"
+        >
+            <div class="mb-2 flex flex-wrap items-center gap-3">
+                <h3 id="notes-heading" class="font-semibold">
+                    "Notes"
+                </h3>
+                <div class="flex gap-2">
+                    <button class=BTN on:click=reveal>
+                        {move || if revealed.get() { "Hide" } else { "Reveal" }}
+                    </button>
+                    <button class=BTN on:click=edit>
+                        "Edit"
+                    </button>
+                </div>
             </div>
             {move || {
                 contents

@@ -188,10 +188,6 @@ pub async fn entry_history(store: &str, name: &str, entry: &str) -> Result<Vec<P
     call("entry_history", &Entry { store, name, entry }).await
 }
 
-pub async fn removed_passwords(store: &str, name: &str) -> Result<Vec<String>, String> {
-    call("removed_passwords", &Name { store, name }).await
-}
-
 #[wasm_bindgen]
 extern "C" {
     #[wasm_bindgen(js_namespace = ["navigator", "clipboard"], js_name = writeText, catch)]

@@ -90,7 +90,6 @@ pub fn Passwords(
     let ask = RwSignal::new(None::<Ask>);
     let naming = RwSignal::new(false);
     let history = RwSignal::new(None::<Earlier>);
-    let removed = RwSignal::new(None::<Result<Vec<String>, String>>);
 
     // A new candidate whenever an option changes, and once on opening.
     Effect::new(move |_| {
@@ -115,11 +114,6 @@ pub fn Passwords(
     let undo = move |_| {
         let (store, name) = (in_use(), shared.name.get_value());
         spawn_local(async move { shared.changed(api::entry_undo(&store, &name).await) });
-    };
-
-    let show_removed = move |_| {
-        let (store, name) = (in_use(), shared.name.get_value());
-        spawn_local(async move { removed.set(Some(api::removed_passwords(&store, &name).await)) });
     };
 
     let do_update = Callback::new(move |entry: String| {
@@ -216,52 +210,6 @@ pub fn Passwords(
                             view.get().names.is_empty().then(|| view! { <p class="text-sm text-muted">"No passwords yet."</p> })
                         }}
                         {move || {
-                            view.get()
-                                .git
-                                .then(|| {
-                                    view! {
-                                        <button class=format!("mt-2 {BTN}") on:click=show_removed>
-                                            "Removed passwords"
-                                        </button>
-                                    }
-                                })
-                        }}
-                        {move || {
-                            removed
-                                .get()
-                                .map(|found| match found {
-                                    Ok(names) if names.is_empty() => {
-                                        view! { <p class="text-sm text-muted">"No removed passwords in the history."</p> }
-                                            .into_any()
-                                    }
-                                    Ok(names) => {
-                                        view! {
-                                            <ul class="mt-2 text-sm">
-                                                {names
-                                                    .into_iter()
-                                                    .map(|n| {
-                                                        let shown = n.clone();
-                                                        view! {
-                                                            <li class="flex items-center gap-2 py-1">
-                                                                <span class="break-all">{shown}</span>
-                                                                <button
-                                                                    class=BTN
-                                                                    on:click=move |_| on_history.run(n.clone())
-                                                                >
-                                                                    "History"
-                                                                </button>
-                                                            </li>
-                                                        }
-                                                    })
-                                                    .collect_view()}
-                                            </ul>
-                                        }
-                                            .into_any()
-                                    }
-                                    Err(e) => view! { <p class=ERROR role="alert">{e}</p> }.into_any(),
-                                })
-                        }}
-                        {move || {
                             history
                                 .get()
                                 .map(|(entry, found)| {
@@ -337,7 +285,7 @@ fn Generator(shared: Shared, on_new: Callback<()>) -> impl IntoView {
         _ => String::new(),
     };
     view! {
-        <div class="mb-3 rounded border border-divider p-3">
+        <div class="mb-3 w-fit max-w-full rounded border border-divider p-3">
             <div class="flex flex-wrap items-end gap-x-4 gap-y-2 text-sm">
                 <label class="flex items-center gap-1">
                     <input
@@ -408,7 +356,7 @@ fn Generator(shared: Shared, on_new: Callback<()>) -> impl IntoView {
             <div class="mt-3 flex items-center gap-2">
                 <output
                     aria-label="Generated password"
-                    class="min-w-0 flex-1 break-all rounded border border-control bg-hover px-3 py-1.5 font-mono text-sm"
+                    class="min-w-0 flex-[1_1_0px] break-all rounded border border-control bg-hover px-3 py-1.5 font-mono text-sm"
                 >
                     {move || match shared.candidate.get() {
                         Some(Ok(g)) => g.password,
@@ -498,34 +446,46 @@ fn Row(
         <li class="border-b border-divider py-2">
             <div class="flex flex-wrap items-center gap-2">
                 <span class="w-40 break-all font-medium">{move || entry.get_value()}</span>
-                <code class="min-w-0 flex-1 break-all font-mono text-sm">
-                    {move || value.get().unwrap_or_else(|| MASK.to_string())}
-                </code>
                 <button class=BTN on:click=toggle>
                     {move || if value.get().is_some() { "Hide" } else { "Show" }}
                 </button>
-                <button class=BTN on:click=copy>
-                    "Copy"
-                </button>
-                <button class=BTN on:click=move |_| on_update.run(entry.get_value())>
-                    "Update"
-                </button>
-                <button class=BTN on:click=move |_| on_delete.run(entry.get_value())>
-                    "Delete"
-                </button>
-                {move || {
-                    shared
-                        .view
-                        .get()
-                        .git
-                        .then(|| {
-                            view! {
-                                <button class=BTN on:click=move |_| on_history.run(entry.get_value())>
-                                    "History"
-                                </button>
-                            }
-                        })
-                }}
+                // The shown password is drawn over these buttons, so while it is
+                // up they cannot be pressed by mistake. Hide puts them back.
+                <div class="relative flex flex-wrap items-center gap-2">
+                    <button class=BTN on:click=copy>
+                        "Copy"
+                    </button>
+                    <button class=BTN on:click=move |_| on_update.run(entry.get_value())>
+                        "Update"
+                    </button>
+                    <button class=BTN on:click=move |_| on_delete.run(entry.get_value())>
+                        "Delete"
+                    </button>
+                    {move || {
+                        shared
+                            .view
+                            .get()
+                            .git
+                            .then(|| {
+                                view! {
+                                    <button class=BTN on:click=move |_| on_history.run(entry.get_value())>
+                                        "History"
+                                    </button>
+                                }
+                            })
+                    }}
+                    {move || {
+                        value
+                            .get()
+                            .map(|v| {
+                                view! {
+                                    <code class="absolute top-0 left-0 z-10 flex min-h-full w-max min-w-full max-w-xl items-center break-all rounded border border-control bg-surface px-3 py-1 font-mono text-sm shadow">
+                                        {v}
+                                    </code>
+                                }
+                            })
+                    }}
+                </div>
             </div>
             {move || problem.get().map(|e| view! { <p class=ERROR role="alert">{e}</p> })}
         </li>
