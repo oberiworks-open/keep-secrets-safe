@@ -123,6 +123,68 @@ pub fn staged(store: &Path, path: &str) -> Result<Vec<u8>, String> {
     run(show, &format!("show {path}"))
 }
 
+/// One change to a file, as the history lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Revision {
+    pub commit: String,
+    /// When it was committed, ISO 8601.
+    pub date: String,
+    pub subject: String,
+    /// The file's path (relative to the store) as of that commit, which differs
+    /// from today's after a rename.
+    pub path: String,
+}
+
+/// The changes to `file` (relative to the store), newest first, at most
+/// `limit`, following renames. Empty when the store is not under git.
+pub fn history(store: &Path, file: &Path, limit: usize) -> Result<Vec<Revision>, String> {
+    if !is_repo(store) {
+        return Ok(Vec::new());
+    }
+    let mut log = git(store);
+    log.args([
+        "log",
+        "--follow",
+        "--relative",
+        "--name-only",
+        "--format=%x1e%H%x1f%aI%x1f%s",
+        "-n",
+    ])
+    .arg(limit.to_string())
+    .arg("--")
+    .arg(file);
+    let out = run(log, "log")?;
+    let text = String::from_utf8_lossy(&out);
+    let mut revisions = Vec::new();
+    for record in text.split('\x1e').filter(|r| !r.trim().is_empty()) {
+        let mut lines = record.lines();
+        let mut head = lines.next().unwrap_or("").split('\x1f');
+        let (Some(commit), Some(date), Some(subject)) = (head.next(), head.next(), head.next())
+        else {
+            continue;
+        };
+        let path = lines
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or_default()
+            .to_string();
+        revisions.push(Revision {
+            commit: commit.to_string(),
+            date: date.to_string(),
+            subject: subject.to_string(),
+            path,
+        });
+    }
+    Ok(revisions)
+}
+
+/// What `path` (relative to the store) held at `commit`. An error if it held
+/// nothing there (it was deleted by that commit).
+pub fn blob(store: &Path, commit: &str, path: &str) -> Result<Vec<u8>, String> {
+    let mut show = git(store);
+    show.arg("show").arg(format!("{commit}:./{path}"));
+    run(show, &format!("show {commit}:{path}"))
+}
+
 /// `kss git ARGS`: git, run in the store.
 pub fn passthrough(store: &Path, args: &[String]) -> ExitCode {
     match git(store).args(args).status() {
@@ -132,5 +194,79 @@ pub fn passthrough(store: &Path, args: &[String]) -> ExitCode {
             eprintln!("kss: cannot run git: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repo() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for args in [
+            &["init", "-q"][..],
+            &["config", "user.name", "test"],
+            &["config", "user.email", "test@example.com"],
+            &["config", "commit.gpgsign", "false"],
+        ] {
+            let status = git(dir.path()).args(args).status().unwrap();
+            assert!(status.success());
+        }
+        dir
+    }
+
+    fn save(dir: &Path, name: &str, text: &str, message: &str) {
+        std::fs::write(dir.join(name), text).unwrap();
+        commit(dir, &[Path::new(name)], message).unwrap();
+    }
+
+    #[test]
+    fn history_lists_the_changes_newest_first_and_blobs_read_the_old_text() {
+        let dir = repo();
+        save(dir.path(), "a.age", "one", "add: a");
+        save(dir.path(), "a.age", "two", "update: a");
+        save(dir.path(), "b.age", "other", "add: b");
+        save(dir.path(), "a.age", "three", "update: a");
+        let revs = history(dir.path(), Path::new("a.age"), 20).unwrap();
+        let subjects: Vec<_> = revs.iter().map(|r| r.subject.as_str()).collect();
+        assert_eq!(subjects, ["update: a", "update: a", "add: a"]);
+        let texts: Vec<_> = revs
+            .iter()
+            .map(|r| blob(dir.path(), &r.commit, &r.path).unwrap())
+            .collect();
+        assert_eq!(texts, [b"three".to_vec(), b"two".to_vec(), b"one".to_vec()]);
+        assert_eq!(history(dir.path(), Path::new("a.age"), 2).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn history_follows_a_rename() {
+        let dir = repo();
+        save(
+            dir.path(),
+            "old.age",
+            "the same text, long enough to be seen as a rename",
+            "add: old",
+        );
+        std::fs::rename(dir.path().join("old.age"), dir.path().join("new.age")).unwrap();
+        commit(
+            dir.path(),
+            &[Path::new("old.age"), Path::new("new.age")],
+            "update: rename old to new",
+        )
+        .unwrap();
+        let revs = history(dir.path(), Path::new("new.age"), 20).unwrap();
+        assert_eq!(revs.len(), 2, "{revs:?}");
+        assert_eq!(revs[0].path, "new.age");
+        assert_eq!(revs[1].path, "old.age");
+        assert!(blob(dir.path(), &revs[1].commit, &revs[1].path).is_ok());
+    }
+
+    #[test]
+    fn no_git_means_no_history() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.age"), "x").unwrap();
+        assert!(history(dir.path(), Path::new("a.age"), 20)
+            .unwrap()
+            .is_empty());
     }
 }
