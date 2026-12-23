@@ -93,6 +93,38 @@ your distribution, and [Trunk](https://trunkrs.dev)):
 cargo install --path . && cargo install --path kssui
 ```
 
+### Passwords and notes in kssui
+
+An open secret has two tabs. **Notes** is the text you have always had,
+behind Reveal and Edit. **Passwords** has a generator (letters, numbers, and
+special characters: none, safe `- _ . ~`, or all; a length of 8 to 128; an
+option to leave out look-alikes such as `0 O 1 l I`) and a **New** button that
+asks for a name and saves the password on show. Each password has Show, Copy,
+Update and Delete, and History when the store is under git. Update and Delete
+ask first, and Undo is offered until you close the secret. Copy clears the
+clipboard after 30 seconds if it still holds the password. A clipboard
+manager may keep its own copy.
+
+Passwords are kept in the same file as the notes, so `kss show`, `kss edit`
+and git all keep working. A secret whose text starts with the line
+`kss-passwords: v1` is read as passwords and then notes:
+
+```text
+kss-passwords: v1
+password.github: <value>
+password.bank: <value>
+kss-notes:
+<the notes, exactly as written>
+```
+
+Any secret that does not start with that line is all notes and is never
+changed by looking at it. A name has no `:` or line break, and a value is one
+line. A block the window cannot read is shown as it is and not edited there;
+use `kss edit`. Deleting the last password removes the block. A deleted or
+replaced password stays in git history, and is lost for good where the store
+is not under git. There are no one-time codes (TOTP) in kss, on purpose:
+keeping them beside the passwords they protect defeats their point.
+
 ## Start
 
 ```bash
