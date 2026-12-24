@@ -8,7 +8,7 @@ use keepsecretssafe::crypto::Opener;
 use keepsecretssafe::store::{Store, default_root};
 use keepsecretssafe::{SecretString, agent, ops, stores};
 use kssui_model::{
-    Changed, GenerateOptions, Generated, PastValue, SecretView, Shown, Status, Stores,
+    Changed, GenerateOptions, Generated, KeepFor, PastValue, SecretView, Shown, Status, Stores,
 };
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -158,9 +158,9 @@ pub fn status() -> Status {
 /// Opens the chosen store's key with `passphrase` and starts the agent, the same one
 /// `kss unlock` starts, so the command line is unlocked too.
 #[tauri::command]
-pub fn unlock(store: String, passphrase: String) -> Result<Status, String> {
+pub fn unlock(store: String, passphrase: String, keep: KeepFor) -> Result<Status, String> {
     let store = self::store(&store)?;
-    agent::unlock_with(&store.root, SecretString::from(passphrase), None)?;
+    agent::unlock_with(&store.root, SecretString::from(passphrase), keep.timeout())?;
     Ok(current())
 }
 
@@ -454,6 +454,13 @@ mod tests {
         assert_eq!(all, ["default", "Work", "/mnt/usb/secrets"]);
         assert_eq!(from_env.as_deref(), Some("/mnt/usb/secrets"));
         assert!(choices(&default, &named, Some("".into())).is_err());
+    }
+
+    #[test]
+    fn each_keep_for_choice_is_a_time_kss_accepts() {
+        for timeout in KeepFor::ALL.into_iter().filter_map(KeepFor::timeout) {
+            agent::parse_duration(timeout).unwrap();
+        }
     }
 
     #[test]
