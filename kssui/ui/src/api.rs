@@ -2,7 +2,7 @@
 //! `Err(String)` here, not a thrown exception.
 
 use kssui_model::{
-    Changed, GenerateOptions, Generated, PastValue, SecretView, Shown, Status, Stores,
+    Changed, GenerateOptions, Generated, KeepFor, PastValue, SecretView, Shown, Status, Stores,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use wasm_bindgen::prelude::*;
@@ -28,6 +28,7 @@ struct NoArgs;
 struct Unlock<'a> {
     store: &'a str,
     passphrase: &'a str,
+    keep: KeepFor,
 }
 
 #[derive(Serialize)]
@@ -59,8 +60,13 @@ pub async fn status() -> Result<Status, String> {
     call("status", &NoArgs).await
 }
 
-pub async fn unlock(store: &str, passphrase: &str) -> Result<Status, String> {
-    call("unlock", &Unlock { store, passphrase }).await
+pub async fn unlock(store: &str, passphrase: &str, keep: KeepFor) -> Result<Status, String> {
+    let args = Unlock {
+        store,
+        passphrase,
+        keep,
+    };
+    call("unlock", &args).await
 }
 
 pub async fn lock() -> Result<Status, String> {

@@ -77,6 +77,60 @@ pub struct PastValue {
     pub value: String,
 }
 
+/// How long an unlock from the window is to last.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum KeepFor {
+    /// Whatever `KSS_LOCK_AFTER` or the config file says, else 15 minutes.
+    #[default]
+    Default,
+    FiveMinutes,
+    FifteenMinutes,
+    OneHour,
+    FourHours,
+    EightHours,
+}
+
+impl KeepFor {
+    pub const ALL: [KeepFor; 6] = [
+        KeepFor::Default,
+        KeepFor::FiveMinutes,
+        KeepFor::FifteenMinutes,
+        KeepFor::OneHour,
+        KeepFor::FourHours,
+        KeepFor::EightHours,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            KeepFor::Default => "Default",
+            KeepFor::FiveMinutes => "5 minutes",
+            KeepFor::FifteenMinutes => "15 minutes",
+            KeepFor::OneHour => "1 hour",
+            KeepFor::FourHours => "4 hours",
+            KeepFor::EightHours => "8 hours",
+        }
+    }
+
+    pub fn from_label(label: &str) -> KeepFor {
+        KeepFor::ALL
+            .into_iter()
+            .find(|k| k.label() == label)
+            .unwrap_or_default()
+    }
+
+    /// What `kss unlock --timeout` would be given; `None` for the default.
+    pub fn timeout(self) -> Option<&'static str> {
+        match self {
+            KeepFor::Default => None,
+            KeepFor::FiveMinutes => Some("5m"),
+            KeepFor::FifteenMinutes => Some("15m"),
+            KeepFor::OneHour => Some("1h"),
+            KeepFor::FourHours => Some("4h"),
+            KeepFor::EightHours => Some("8h"),
+        }
+    }
+}
+
 /// Whether the store is open, and for how long.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Status {
@@ -215,6 +269,14 @@ mod tests {
     fn a_locked_status_has_no_countdown() {
         assert!(!Status::locked().unlocked());
         assert_eq!(Status::locked().countdown(), "");
+    }
+
+    #[test]
+    fn each_keep_for_choice_is_a_time_kss_accepts() {
+        for keep in KeepFor::ALL {
+            assert_eq!(KeepFor::from_label(keep.label()), keep);
+            assert_eq!(keep.timeout().is_none(), keep == KeepFor::Default);
+        }
     }
 
     #[test]

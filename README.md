@@ -65,6 +65,12 @@ The window uses the Light theme, white and dark sky blue. At the foot of the lis
 system", which is Light or Dark as your system is set. The choice is
 remembered.
 
+"Keep unlocked for" on the locked screen sets how long this unlock lasts, from
+5 minutes to 8 hours. It applies once and is not saved. "Default" uses
+`KSS_LOCK_AFTER` or `lock_after`, else 15 minutes (see
+[Unlock and lock](#unlock-and-lock)). The screen locking or the machine
+sleeping still locks the store early.
+
 When you have more than the default store, the locked screen has a drop-down
 to choose one. The header shows which is open; to change it, lock and choose
 again. kssui starts with the one `KSS_STORE` names (a store name or a full

@@ -3,7 +3,7 @@
 
 use crate::api;
 use crate::passwords::Passwords;
-use kssui_model::{SecretView, Shown, Status, Theme};
+use kssui_model::{KeepFor, SecretView, Shown, Status, Theme};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos::wasm_bindgen::JsCast;
@@ -165,6 +165,38 @@ fn StorePicker() -> impl IntoView {
 #[component]
 fn StoreMenu() -> impl IntoView {
     let choice = expect_context::<StoreChoice>();
+    view! {
+        <DropDown
+            label="Store"
+            options=Signal::derive(move || choice.names.get())
+            selected=Signal::derive(move || choice.current.get().unwrap_or_default())
+            on_choose=Callback::new(move |name| choice.choose(name))
+        />
+    }
+}
+
+/// How long this unlock is to last. It is not saved: each time the store
+/// locks, this starts again at the default.
+#[component]
+fn KeepUnlocked(chosen: RwSignal<KeepFor>) -> impl IntoView {
+    view! {
+        <DropDown
+            label="Keep unlocked for"
+            options=Signal::derive(|| KeepFor::ALL.map(|k| k.label().to_string()).to_vec())
+            selected=Signal::derive(move || chosen.get().label().to_string())
+            on_choose=Callback::new(move |label: String| chosen.set(KeepFor::from_label(&label)))
+        />
+    }
+}
+
+/// One of several, from a list that opens under a button.
+#[component]
+fn DropDown(
+    label: &'static str,
+    options: Signal<Vec<String>>,
+    selected: Signal<String>,
+    on_choose: Callback<String>,
+) -> impl IntoView {
     let open = RwSignal::new(false);
     let root = NodeRef::<leptos::html::Div>::new();
     let toggle = NodeRef::<leptos::html::Button>::new();
@@ -176,7 +208,7 @@ fn StoreMenu() -> impl IntoView {
             let _ = button.focus();
         }
     };
-    // The list opens on the store in use.
+    // The list opens on the one chosen.
     Effect::new(move |_| {
         if let Some(list) = list.get() {
             focus(list.query_selector("[aria-selected=true]").ok().flatten());
@@ -224,20 +256,19 @@ fn StoreMenu() -> impl IntoView {
         focus(to);
     };
 
-    let current = move || choice.current.get().unwrap_or_default();
     view! {
         <div node_ref=root class="relative flex flex-col gap-1 text-sm" on:keydown=keys>
-            <span class="text-muted">"Store"</span>
+            <span class="text-muted">{label}</span>
             <button
                 node_ref=toggle
                 type="button"
                 class="flex w-full items-center justify-between gap-2 rounded border border-control px-3 py-1.5 text-left hover:bg-hover"
                 aria-haspopup="listbox"
                 aria-expanded=move || open.get().to_string()
-                aria-label=move || format!("Store: {}", current())
+                aria-label=move || format!("{label}: {}", selected.get())
                 on:click=move |_| open.update(|o| *o = !*o)
             >
-                <span class="truncate">{current}</span>
+                <span class="truncate">{move || selected.get()}</span>
                 <span aria-hidden="true">"▾"</span>
             </button>
             {move || {
@@ -248,29 +279,28 @@ fn StoreMenu() -> impl IntoView {
                             <div
                                 node_ref=list
                                 role="listbox"
-                                aria-label="Store"
+                                aria-label=label
                                 class="absolute top-full right-0 left-0 z-10 mt-1 flex max-h-48 flex-col overflow-y-auto rounded border border-control bg-surface p-1 shadow-xl"
                             >
-                                {choice
-                                    .names
+                                {options
                                     .get()
                                     .into_iter()
                                     .map(|name| {
-                                        let (mine, label) = (name.clone(), name.clone());
+                                        let (mine, text) = (name.clone(), name.clone());
                                         view! {
                                             <button
                                                 type="button"
                                                 role="option"
                                                 class="shrink-0 truncate rounded px-2 py-1 text-left hover:bg-hover aria-selected:bg-selected aria-selected:font-semibold aria-selected:text-on-selected"
                                                 aria-selected=move || {
-                                                    (choice.current.get().as_ref() == Some(&mine)).to_string()
+                                                    (selected.get() == mine).to_string()
                                                 }
                                                 on:click=move |_| {
                                                     close();
-                                                    choice.choose(name.clone());
+                                                    on_choose.run(name.clone());
                                                 }
                                             >
-                                                {label}
+                                                {text}
                                             </button>
                                         }
                                     })
@@ -374,6 +404,7 @@ fn Locked(status: RwSignal<Status>) -> impl IntoView {
     let passphrase = RwSignal::new(String::new());
     let error = RwSignal::new(None::<String>);
     let busy = RwSignal::new(false);
+    let keep = RwSignal::new(KeepFor::default());
 
     let submit = move |ev: leptos::ev::SubmitEvent| {
         ev.prevent_default();
@@ -385,7 +416,7 @@ fn Locked(status: RwSignal<Status>) -> impl IntoView {
         let typed = passphrase.get();
         let chosen = choice.current.get_untracked().unwrap_or_default();
         spawn_local(async move {
-            match api::unlock(&chosen, &typed).await {
+            match api::unlock(&chosen, &typed, keep.get_untracked()).await {
                 Ok(now) => status.set(now),
                 Err(e) => error.set(Some(e)),
             }
@@ -411,6 +442,7 @@ fn Locked(status: RwSignal<Status>) -> impl IntoView {
                 prop:value=move || passphrase.get()
                 on:input:target=move |ev| passphrase.set(ev.target().value())
             />
+            <KeepUnlocked chosen=keep />
             <button
                 type="submit"
                 class="rounded bg-accent px-3 py-2 font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50"
