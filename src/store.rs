@@ -1,7 +1,7 @@
 //! The store: a directory of `.age` files, anywhere. Which file a name
 //! means, and writing files safely.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
@@ -143,7 +143,7 @@ impl Store {
         let direct = candidates
             .iter()
             .flat_map(|c| [with_ext(c), c.clone()])
-            .find(|c| c.is_file() && is_age_name(c));
+            .find(|c| c.is_file() && is_age_name(c) && self.spelled_as_on_disk(c));
         let file = match direct {
             Some(file) => file,
             None => {
@@ -192,7 +192,55 @@ impl Store {
     /// Where a new encrypted file called `name` goes: in the store, ending
     /// `.age`. Relative names are taken from the store root.
     pub fn target(&self, name: &Path) -> Result<PathBuf, String> {
-        Ok(with_ext(&self.inside(name)?))
+        let path = with_ext(&self.inside(name)?);
+        self.refuse_case_clash(&path, None)?;
+        Ok(path)
+    }
+
+    /// Whether `path`, if it is in the store, is written in the same case as
+    /// the files and folders it names. A disk that ignores case (as macOS's
+    /// does by default) would otherwise find `GitHub.age` for `github`.
+    fn spelled_as_on_disk(&self, path: &Path) -> bool {
+        let Ok(rel) = path.strip_prefix(&self.root) else {
+            return true;
+        };
+        let mut dir = self.root.clone();
+        rel.components().all(|part| {
+            let found = names_in(&dir).iter().any(|n| n == part.as_os_str());
+            dir.push(part);
+            found
+        })
+    }
+
+    /// Refuses a path that differs only in case from a file or folder already
+    /// in the store: macOS's disks keep only one of the two, so such a store
+    /// could not be shared with it. `renaming` is a path allowed to clash,
+    /// because it is the one being renamed.
+    fn refuse_case_clash(&self, path: &Path, renaming: Option<&Path>) -> Result<(), String> {
+        let Ok(rel) = path.strip_prefix(&self.root) else {
+            return Ok(());
+        };
+        let mut dir = self.root.clone();
+        for part in rel.components() {
+            let wanted = part.as_os_str();
+            let names = names_in(&dir);
+            if !names.iter().any(|n| n == wanted) {
+                let folded = fold_case(wanted);
+                let clash = names
+                    .iter()
+                    .find(|n| fold_case(n) == folded && renaming != Some(&*dir.join(n)));
+                if let Some(other) = clash {
+                    return Err(format!(
+                        "'{}' differs only in case from '{}', which is already in the store; \
+                         macOS could not keep both, so pick another name or spell it the same",
+                        self.name(&dir.join(wanted)),
+                        self.name(&dir.join(other))
+                    ));
+                }
+            }
+            dir.push(wanted);
+        }
+        Ok(())
     }
 
     /// `name` as a path inside the store, which must not be the store itself
@@ -240,7 +288,7 @@ impl Store {
     /// with everything in it.
     pub fn plan_move(&self, from: &Path, to: &Path) -> Result<Move, String> {
         let (from_path, to_path, is_dir) = match self.resolve(from)? {
-            Some(file) => (file, self.target(to)?, false),
+            Some(file) => (file, with_ext(&self.inside(to)?), false),
             None => match self.folder(from) {
                 Some(dir) => (dir, self.inside(to)?, true),
                 None => return Err(format!("{}: not in the store", from.display())),
@@ -252,7 +300,11 @@ impl Store {
         if is_dir && to_path.starts_with(&from_path) {
             return Err(format!("cannot move {} into itself", self.name(&from_path)));
         }
-        let taken = to_path.exists() || (is_dir && with_ext(&to_path).exists());
+        self.refuse_case_clash(&to_path, Some(&from_path))?;
+        // Changing only the case: a disk that ignores case says it is taken.
+        let recase = fold_case(to_path.as_os_str()) == fold_case(from_path.as_os_str());
+        let exists = |p: &Path| p.exists() && (!recase || self.spelled_as_on_disk(p));
+        let taken = exists(&to_path) || (is_dir && exists(&with_ext(&to_path)));
         if taken {
             return Err(format!(
                 "{} already exists: kss mv never overwrites. Pick another name, or `kss rm` it first",
@@ -295,11 +347,33 @@ pub struct Move {
     pub is_dir: bool,
 }
 
+/// The names of what is in `dir`; none if it cannot be read.
+fn names_in(dir: &Path) -> Vec<OsString> {
+    fs::read_dir(dir)
+        .map(|entries| entries.flatten().map(|e| e.file_name()).collect())
+        .unwrap_or_default()
+}
+
+/// `name` as a disk that ignores case compares it.
+pub fn fold_case(name: &OsStr) -> String {
+    name.to_string_lossy().to_lowercase()
+}
+
+/// Whether `name` is a file macOS scatters about by itself: Finder's
+/// `.DS_Store`, and the `._*` companions it writes on some disks.
+pub fn is_finder_litter(name: &OsStr) -> bool {
+    let name = name.to_string_lossy();
+    name == ".DS_Store" || name.starts_with("._")
+}
+
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     let entries = fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     for entry in entries {
         let entry = entry.map_err(|e| format!("{}: {e}", dir.display()))?;
-        if entry.file_name() == ".git" || entry.file_name() == crate::crypto::META_DIR {
+        if entry.file_name() == ".git"
+            || entry.file_name() == crate::crypto::META_DIR
+            || is_finder_litter(&entry.file_name())
+        {
             continue;
         }
         let kind = entry
@@ -468,6 +542,49 @@ mod tests {
         assert!(err("notes.md", ".kss/recipient").is_some());
         assert!(err("notes.md", ".git/hooks/x").is_some());
         assert!(err(".kss", "x").is_some());
+    }
+
+    #[test]
+    fn names_that_differ_only_in_case_are_refused() {
+        let (_dir, store) = store();
+        for name in ["Notes.md", "AWS/root.txt", "Aws/new"] {
+            let err = store.target(Path::new(name)).unwrap_err();
+            assert!(err.contains("differs only in case"), "{name}: {err}");
+        }
+        assert!(store.target(Path::new("aws/new")).is_ok());
+        assert!(store.target(Path::new("aws/root.txt")).is_ok());
+        assert!(store
+            .plan_move(Path::new("notes.md"), Path::new("AWS/notes"))
+            .is_err());
+    }
+
+    #[test]
+    fn a_secret_is_found_only_by_its_own_spelling() {
+        let (_dir, store) = store();
+        assert_eq!(store.resolve(Path::new("Notes.md")).unwrap(), None);
+        assert_eq!(store.resolve(Path::new("aws/Root.txt")).unwrap(), None);
+    }
+
+    #[test]
+    fn mv_can_change_only_the_case() {
+        let (_dir, store) = store();
+        let plan = store
+            .plan_move(Path::new("notes.md"), Path::new("Notes.md"))
+            .unwrap();
+        store.do_move(&plan).unwrap();
+        assert_eq!(
+            store.resolve(Path::new("Notes.md")).unwrap(),
+            Some(store.root.join("Notes.md.age"))
+        );
+    }
+
+    #[test]
+    fn finder_litter_is_neither_a_secret_nor_plain_text() {
+        let (_dir, store) = store();
+        fs::write(store.root.join(".DS_Store"), b"x").unwrap();
+        fs::write(store.root.join("aws/._root.txt.age"), b"x").unwrap();
+        assert_eq!(store.encrypted().unwrap().len(), 2);
+        assert_eq!(store.plaintext().unwrap().len(), 1);
     }
 
     #[test]

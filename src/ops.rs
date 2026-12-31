@@ -5,7 +5,7 @@
 
 use crate::crypto::{encrypt, recipient, Opener, Plain};
 use crate::git;
-use crate::store::{read, write_atomic, Store};
+use crate::store::{fold_case, read, write_atomic, Store};
 use std::path::Path;
 
 /// What happened, one line each, for the front end to show.
@@ -101,12 +101,21 @@ pub fn rename(store: &Store, from: &Path, to: &Path) -> Done {
     } else {
         format!("renamed {old} -> {new}")
     };
-    committed(
-        store,
-        &[plan.from.as_path(), plan.to.as_path()],
-        &format!("update: rename {old} to {new}"),
-        vec![what],
-    )
+    let message = format!("update: rename {old} to {new}");
+    let mut lines = vec![what];
+    if fold_case(plan.from.as_os_str()) != fold_case(plan.to.as_os_str()) {
+        return committed(
+            store,
+            &[plan.from.as_path(), plan.to.as_path()],
+            &message,
+            lines,
+        );
+    }
+    match git::commit_recase(&store.root, &plan.from, &plan.to, &message) {
+        Ok(note) => lines.extend(note),
+        Err(e) => lines.push(format!("warning: saved, but not committed: {e}")),
+    }
+    Ok(lines)
 }
 
 #[cfg(test)]
@@ -176,6 +185,38 @@ mod tests {
         assert_eq!(lines, ["renamed a -> b/c"]);
         assert_eq!(list(&store).unwrap(), ["b/c"]);
         assert_eq!(shown(&store, "b/c", &opener), "x");
+    }
+
+    #[test]
+    fn a_rename_of_only_the_case_is_committed_and_takes_nothing_else() {
+        let (dir, store, _) = store();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(dir.path())
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}");
+            String::from_utf8(out.stdout).unwrap()
+        };
+        git(&["init", "-q"]);
+        git(&["config", "user.name", "test"]);
+        git(&["config", "user.email", "test@example.com"]);
+        git(&["config", "commit.gpgsign", "false"]);
+        put(&store, Path::new("web/github"), b"x", false).unwrap();
+        std::fs::write(dir.path().join("staged.age"), b"x").unwrap();
+        git(&["add", "staged.age"]);
+
+        for (from, to, tracked) in [
+            ("web/github", "web/GitHub", "web/GitHub.age\n"),
+            ("web", "Web", "Web/GitHub.age\n"),
+        ] {
+            let lines = rename(&store, Path::new(from), Path::new(to)).unwrap();
+            assert!(lines[1].starts_with("committed:"), "{lines:?}");
+            assert_eq!(git(&["ls-tree", "-r", "--name-only", "HEAD"]), tracked);
+            assert_eq!(git(&["status", "--short", "-uno"]), "A  staged.age\n");
+        }
     }
 
     #[test]

@@ -75,6 +75,55 @@ pub fn commit(store: &Path, paths: &[&Path], message: &str) -> Result<Option<Str
     Ok(Some(format!("committed: {message}")))
 }
 
+/// Commits a rename that changes only the case of `from`, now `to`.
+///
+/// `commit` cannot: on a disk that ignores case the old name still seems to be
+/// there, so git keeps tracking it. Here the old name is dropped and the new
+/// one added by hand, in an index of its own so that nothing else staged goes
+/// into the commit, and then in the real one.
+pub fn commit_recase(
+    store: &Path,
+    from: &Path,
+    to: &Path,
+    message: &str,
+) -> Result<Option<String>, String> {
+    if !commits_wanted(store) {
+        return Ok(None);
+    }
+    let scratch = tempfile::tempdir().map_err(|e| format!("cannot make a temporary index: {e}"))?;
+    let index = scratch.path().join("index");
+    let restage = |index: Option<&Path>| -> Result<(), String> {
+        let with = |args: &[&str], path: Option<&Path>| {
+            let mut command = git(store);
+            command.args(args);
+            if let Some(path) = path {
+                command.arg("--").arg(path);
+            }
+            if let Some(index) = index {
+                command.env("GIT_INDEX_FILE", index);
+            }
+            run(command, args[0])
+        };
+        if index.is_some() {
+            with(&["read-tree", "HEAD"], None)?;
+        }
+        with(
+            &["rm", "-r", "-q", "--cached", "--ignore-unmatch"],
+            Some(from),
+        )?;
+        with(&["add", "-A"], Some(to))?;
+        Ok(())
+    };
+    restage(Some(&index))?;
+    let mut commit = git(store);
+    commit
+        .args(["commit", "-q", "-m", message])
+        .env("GIT_INDEX_FILE", &index);
+    run(commit, "commit")?;
+    restage(None)?;
+    Ok(Some(format!("committed: {message}")))
+}
+
 /// `git init` in the store and a first commit of its bookkeeping files.
 pub fn init(store: &Path) -> Result<(), String> {
     let mut init = git(store);
@@ -84,11 +133,11 @@ pub fn init(store: &Path) -> Result<(), String> {
 }
 
 /// A pre-commit hook in a new store's repository that runs `kss check`.
-pub fn install_hook(store: &Path) -> Result<(), String> {
+pub fn install_hook(store: &Path) -> Result<bool, String> {
     use std::os::unix::fs::PermissionsExt;
     let hook = store.join(".git/hooks/pre-commit");
     if hook.exists() {
-        return Ok(());
+        return Ok(false);
     }
     let fail = |e: std::io::Error| format!("{}: {e}", hook.display());
     if let Some(dir) = hook.parent() {
@@ -100,7 +149,7 @@ pub fn install_hook(store: &Path) -> Result<(), String> {
     )
     .map_err(fail)?;
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).map_err(fail)?;
-    Ok(())
+    Ok(true)
 }
 
 /// Files git tracks (the index, so staged files count) under the store,
