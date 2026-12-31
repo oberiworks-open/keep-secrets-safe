@@ -9,6 +9,10 @@ remote, a stolen backup) opens nothing.
 The store stays open for 15 minutes after you unlock it, and locks sooner if
 the screen locks or the machine sleeps or shuts down.
 
+`kss` runs on Linux and macOS, and one git-backed store can be
+[shared between them](#use-on-more-than-one-machine). See [On macOS](#on-macos)
+for what differs there. The desktop window, `kssui`, is Linux only for now.
+
 Encryption uses the Rust [`age`](https://crates.io/crates/age) crate built
 into `kss`. There is no `age` program to install.
 
@@ -31,6 +35,27 @@ cd keepsecretssafe-<version>
 
 It installs over the `kss` already on your PATH, else into `~/.local/bin`, and
 adds kssui, with its padlock icon, to your launcher and dock.
+
+## On macOS
+
+Install with `cargo install --path .`, or download
+`keepsecretssafe-<version>-<arch>-macos.tar.gz` (`aarch64` for Apple silicon,
+`x86_64` for Intel) and copy `kss` to a folder on your `PATH`. The binary is
+not signed by Apple, so a copy downloaded with a browser is quarantined:
+`xattr -d com.apple.quarantine kss` lets it run.
+
+The commands, the store and the key file are the same as on Linux, in the same
+places (`~/.local/share` and `~/.config`). These differ:
+
+- **The unlock agent's socket** is in your private per-user temporary folder,
+  as macOS has no `XDG_RUNTIME_DIR`.
+- **Locking.** It locks before the machine sleeps, and when the screen locks.
+  A `kss unlock` made over ssh cannot see the screen lock: it locks on sleep
+  and on its timer.
+- **`kss edit` needs `--tmp-ok`.** macOS has no RAM-backed temporary folder,
+  so the decrypted copy is on disk, readable by you only, while the editor is
+  open. It is removed afterwards, but removing a file does not wipe the disk:
+  keep FileVault on.
 
 ## Uninstall
 
@@ -158,7 +183,7 @@ kss show notes/servers
 
 The store is the directory `~/.local/share/keepsecretssafe/` (mode 0700).
 To use it on another machine, copy the store directory and the key file, then
-type the passphrase. For a second store, see [More than one store](#more-than-one-store).
+type the passphrase. This works between Linux and macOS. For a second store, see [More than one store](#more-than-one-store).
 
 ### Test your backup
 
@@ -470,6 +495,7 @@ git clone git@github.com:<you>/<private-store-repo>.git ~/.local/share/keepsecre
 mkdir -p ~/.config/keepsecretssafe/keys
 # put the key file from your password manager at:
 #   ~/.config/keepsecretssafe/keys/<the name it had>    (mode 0600)
+kss init --git                            # adds the pre-commit check
 kss unlock                                # asks for the passphrase
 kss ls
 ```
@@ -486,8 +512,15 @@ kss git pull          # before you start
 kss git push          # when you finish
 ```
 
-The store's pre-commit check lives in `.git/hooks`, which git does not clone,
-so on the other machines run `kss check` yourself before you push.
+The store's pre-commit check lives in `.git/hooks`, which git does not clone.
+`kss init --git` on a cloned store adds it, and touches nothing else.
+
+**Between Linux and macOS** the steps and paths are the same. macOS disks
+usually ignore case, so `GitHub` and `github` cannot both be kept there. `kss`
+refuses a name that differs only in case from one already in the store, on
+both systems, and finds a secret only by its own spelling. A store that
+already has such a pair fails `kss check`: rename one on Linux with
+`kss secret rename`.
 
 Two machines that add different files merge without trouble. If two edit the
 same secret before syncing, git cannot merge the encrypted files, so you keep
