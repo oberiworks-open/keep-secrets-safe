@@ -26,8 +26,11 @@ ctrlc = "3"
 libc = "0.2"
 rpassword = "7"
 tempfile = "3"
-zbus = "5"
 zeroize = "1"
+
+# The signals that lock the store (screen lock, sleep, shutdown).
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5"
 
 # scrypt (passphrase-protected keys) is unbearably slow unoptimised; keep
 # debug builds and `cargo test` quick.

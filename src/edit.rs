@@ -14,6 +14,14 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use zeroize::Zeroizing;
 
+const NO_RAM_DIR: &str = if cfg!(target_os = "macos") {
+    "macOS has no RAM-backed place for the decrypted text; pass --tmp-ok to keep it in your \
+     private temp directory, on disk, while you edit"
+} else {
+    "XDG_RUNTIME_DIR is not set, so there is no RAM-backed place for the decrypted text; \
+     pass --tmp-ok to use the system temp directory"
+};
+
 /// A private, RAM-backed directory for the decrypted copy.
 fn temp_dir(tmp_ok: bool) -> Result<PathBuf, String> {
     use std::os::unix::fs::DirBuilderExt;
@@ -21,13 +29,7 @@ fn temp_dir(tmp_ok: bool) -> Result<PathBuf, String> {
     let base = match runtime {
         Some(dir) => PathBuf::from(dir),
         None if tmp_ok => std::env::temp_dir(),
-        None => {
-            return Err(
-                "XDG_RUNTIME_DIR is not set, so there is no RAM-backed place for the \
-                 decrypted text; pass --tmp-ok to use the system temp directory"
-                    .to_string(),
-            )
-        }
+        None => return Err(NO_RAM_DIR.to_string()),
     };
     let dir = base.join("kss");
     std::fs::DirBuilder::new()

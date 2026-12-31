@@ -9,8 +9,8 @@
 //!
 //! The agent never hands out the key. A client sends an age file and gets
 //! the plaintext back, over a socket in `$XDG_RUNTIME_DIR/kss/` (directory
-//! 0700, socket 0600). The agent makes itself non-dumpable (no ptrace, no
-//! core dumps) and locks the memory that holds the key out of swap. Only those
+//! 0700, socket 0600; macOS uses its per-user temporary directory, see
+//! `platform`). The agent keeps debuggers out and dumps no core and locks the memory that holds the key out of swap. Only those
 //! pages are locked, so it fits under the default `RLIMIT_MEMLOCK`; `kss unlock`
 //! says so when the system refuses.
 
@@ -116,10 +116,9 @@ fn now() -> u64 {
 // ---- the socket and its messages ------------------------------------------
 
 fn socket_path() -> Result<PathBuf, String> {
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
-        .filter(|d| !d.is_empty())
+    let runtime = crate::platform::runtime_dir()
         .ok_or("XDG_RUNTIME_DIR is not set, so there is no private place for the agent's socket")?;
-    Ok(PathBuf::from(runtime).join("kss").join("agent.sock"))
+    Ok(runtime.join("kss").join("agent.sock"))
 }
 
 /// A Unix socket path must fit in `sun_path` (108 bytes on Linux, 104 on
@@ -442,11 +441,9 @@ fn lock_pages(ptr: *const u8, len: usize) -> bool {
 
 pub fn serve(lock_at: u64) -> ExitCode {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-    // SAFETY: plain libc calls on this process, no pointers involved.
+    crate::platform::harden_process();
+    // SAFETY: a plain libc call on this process, no pointers involved.
     unsafe {
-        // No ptrace by other processes, no core dumps.
-        let zero: libc::c_ulong = 0;
-        libc::prctl(libc::PR_SET_DUMPABLE, zero, zero, zero, zero);
         libc::signal(libc::SIGHUP, libc::SIG_IGN);
     }
     // The key's text is read into memory that is locked first, so it is never
