@@ -11,7 +11,7 @@ the screen locks or the machine sleeps or shuts down.
 
 `kss` runs on Linux and macOS, and one git-backed store can be
 [shared between them](#use-on-more-than-one-machine). See [On macOS](#on-macos)
-for what differs there. The desktop window, `kssui`, is Linux only for now.
+for what differs there.
 
 Encryption uses the Rust [`age`](https://crates.io/crates/age) crate built
 into `kss`. There is no `age` program to install.
@@ -38,15 +38,24 @@ adds kssui, with its padlock icon, to your launcher and dock.
 
 ## On macOS
 
-Install with `cargo install --path .`, or download
-`keepsecretssafe-<version>-<arch>-macos.tar.gz` (`aarch64` for Apple silicon,
-`x86_64` for Intel) and copy `kss` to a folder on your `PATH`. The binary is
-not signed by Apple, so a copy downloaded with a browser is quarantined:
-`xattr -d com.apple.quarantine kss` lets it run.
+Download `keepsecretssafe-<version>-<arch>-macos.tar.gz` (`aarch64` for Apple
+silicon, `x86_64` for Intel), unpack it and run `./install.sh`. It puts `kss`
+in `~/.local/bin` (or over the one on your `PATH`; `--bin-dir` chooses) and
+**Keep Secrets Safe** (`kssui`) in `~/Applications`. `./uninstall.sh` removes
+both and keeps your store, key and settings. `cargo install --path .` builds
+`kss` alone.
+
+The binaries are not signed by Apple, so copies from an archive downloaded with
+a browser are quarantined; `install.sh` prints the `xattr` command that lets
+them run.
 
 The commands, the store and the key file are the same as on Linux, in the same
 places (`~/.local/share` and `~/.config`). These differ:
 
+- **The window** has its own `kss` inside the app. For the tray panel, run
+  `open -a "Keep Secrets Safe" --args --panel`. An app opened from Finder does
+  not see variables from your shell's start-up files, such as `KSS_STORE`:
+  choose the store on the locked screen.
 - **The unlock agent's socket** is in your private per-user temporary folder,
   as macOS has no `XDG_RUNTIME_DIR`.
 - **Locking.** It locks before the machine sleeps, and when the screen locks.
