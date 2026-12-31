@@ -11,6 +11,8 @@ mod generate;
 mod panel;
 mod secrets;
 
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use tauri::Manager;
 use tauri_plugin_window_state::StateFlags;
 
@@ -45,12 +47,40 @@ fn early_answer(args: &[String]) -> Option<String> {
     None
 }
 
+/// `path` with `dir` added at the end, unless it is there already.
+fn path_with(path: Option<OsString>, dir: &Path) -> Option<OsString> {
+    let mut dirs: Vec<PathBuf> = path
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
+    if !dirs.iter().any(|d| d == dir) {
+        dirs.push(dir.to_path_buf());
+    }
+    std::env::join_paths(dirs).ok()
+}
+
+/// A git-backed store's pre-commit hook runs `kss`, and an app opened from
+/// Finder or a launcher may not have it on its `PATH`: add the folder kssui is
+/// in, where its own `kss` is.
+fn add_own_dir_to_path() {
+    let Ok(me) = std::env::current_exe() else {
+        return;
+    };
+    let path = me
+        .parent()
+        .and_then(|dir| path_with(std::env::var_os("PATH"), dir));
+    if let Some(path) = path {
+        // SAFETY: called first thing, before any other thread is started.
+        unsafe { std::env::set_var("PATH", path) };
+    }
+}
+
 pub fn run() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(text) = early_answer(&args) {
         println!("{text}");
         return;
     }
+    add_own_dir_to_path();
     let panel = args.iter().any(|a| a == "--panel");
     let mut builder = tauri::Builder::default()
         // A second `kssui` raises the one that is running instead of starting
@@ -138,7 +168,16 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::early_answer;
+    use super::{early_answer, path_with};
+    use std::path::Path;
+
+    #[test]
+    fn the_apps_folder_is_added_to_the_path_once() {
+        let add = |path: &str| path_with(Some(path.into()), Path::new("/app")).unwrap();
+        assert_eq!(add("/usr/bin"), "/usr/bin:/app");
+        assert_eq!(add("/app:/usr/bin"), "/app:/usr/bin");
+        assert_eq!(path_with(None, Path::new("/app")).unwrap(), "/app");
+    }
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|a| a.to_string()).collect()

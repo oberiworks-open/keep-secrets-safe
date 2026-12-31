@@ -11,7 +11,7 @@ name: Release
 #   3. builds kss and kssui together, for x86_64 and aarch64, and uploads one
 #      archive for each, holding both with the release notes, install.sh and uninstall.sh,
 #      so the two can never be different versions;
-#      For macOS it builds kss alone, for Apple silicon and Intel;
+#      For macOS (Apple silicon and Intel) the archive holds kssui as an app;
 #   4. publishes the draft, which creates the tag, only if every build
 #      worked. If any failed, the draft is deleted and an issue is raised: no
 #      tag exists, so the version is still free.
@@ -219,20 +219,31 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
 
+      - name: Install what kssui needs
+        run: scripts/install-kssui-build-deps.sh
+
+      - name: Build the front end
+        working-directory: kssui/ui
+        run: trunk build --release
+
       - name: Build
         env:
           KSS_RELEASE_VERSION: ${{ env.VERSION }}
-        run: cargo build --release --locked -p keepsecretssafe --target "${ARCH}-apple-darwin"
+        run: cargo build --release --locked -p keepsecretssafe -p kssui --target "${ARCH}-apple-darwin"
 
-      - name: Test the binary
-        run: test "$("target/${ARCH}-apple-darwin/release/kss" --version)" = "kss $VERSION"
+      - name: Test the binaries
+        run: |
+          test "$("target/${ARCH}-apple-darwin/release/kss" --version)" = "kss $VERSION"
+          test "$("target/${ARCH}-apple-darwin/release/kssui" --version)" = "kssui $VERSION"
 
       - name: Package
         env:
           KSS_OS: macos
         run: >-
           scripts/package-release.sh "$VERSION" "$ARCH"
-          "target/${ARCH}-apple-darwin/release/kss" - dist
+          "target/${ARCH}-apple-darwin/release/kss"
+          "target/${ARCH}-apple-darwin/release/kssui"
+          dist
 
       - name: Upload to the draft
         run: |
