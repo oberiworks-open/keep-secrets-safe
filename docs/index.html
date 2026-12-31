@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Keep Secrets Safe</title>
+  <meta name="description" content="Secrets, codes and notes in one encrypted store on your own machine, opened with a passphrase and a key file. Open source, for Linux and macOS.">
+  <meta property="og:title" content="Keep Secrets Safe">
+  <meta property="og:description" content="Secrets, codes and notes in one encrypted store on your own machine. Open source, for Linux and macOS.">
+  <meta property="og:image" content="https://oberiworks-open.github.io/keep-secrets-safe/screenshot.png">
+  <meta property="og:url" content="https://oberiworks-open.github.io/keep-secrets-safe/">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="hero">
+    <img src="icon.svg" alt="" width="160" height="160">
+    <h1>Keep Secrets Safe</h1>
+    <p class="lede">Your secrets, codes and notes in one encrypted store on your own machine.</p>
+    <p class="sub">Open source, for Linux and macOS. A command line, <code>kss</code>, and a desktop window, <code>kssui</code>.</p>
+    <nav class="actions">
+      <a class="button primary" href="#install">Install</a>
+      <a class="button" href="https://github.com/oberiworks-open/keep-secrets-safe">View on GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <figure>
+      <img src="screenshot.png" alt="The kssui window: a list of secrets with a search box, the time left before the store locks, and a Lock now button" width="1600" height="970">
+      <figcaption>The desktop window, with made-up secrets.</figcaption>
+    </figure>
+
+    <section class="grid">
+      <article>
+        <h2>Two things to open it</h2>
+        <p>A passphrase and a key file. A copy of the store on its own, such as a stolen backup or a git remote, opens nothing.</p>
+      </article>
+      <article>
+        <h2>Stays on your machine</h2>
+        <p>No account and no server of ours. Git history is optional. Give it a remote and a branch you have pushed, and it then syncs on lock and unlock, so two machines can share a store.</p>
+      </article>
+      <article>
+        <h2>Locks itself</h2>
+        <p>After 15 minutes by default, and sooner when the screen locks or the machine sleeps or shuts down.</p>
+      </article>
+      <article>
+        <h2>Encrypted with age</h2>
+        <p>Uses the Rust <a href="https://crates.io/crates/age">age</a> crate, built in. File contents are encrypted; file names are not.</p>
+      </article>
+      <article>
+        <h2>Several stores</h2>
+        <p>Keep work and personal secrets apart, each new store with a key of its own.</p>
+      </article>
+      <article>
+        <h2>Bring your entries</h2>
+        <p>Import from GNOME Secrets or KeePassXC with <code>kss import</code>.</p>
+      </article>
+    </section>
+
+    <section id="install">
+      <h2>Install</h2>
+      <p>On Linux or macOS, x86_64 or ARM:</p>
+      <pre><code>curl -fsSL https://oberiworks-open.github.io/keep-secrets-safe/install.sh | bash</code></pre>
+      <p>It downloads the <a href="https://github.com/oberiworks-open/keep-secrets-safe/releases/latest">latest release</a>, checks its checksum and installs <code>kss</code> and <code>kssui</code> for your user, with no <code>sudo</code>. You can <a href="install.sh">read the script</a> first. If it says a folder is not on your <code>PATH</code>, add it.</p>
+      <p>Then make your store:</p>
+      <pre><code>kss init                 # choose a passphrase
+kss unlock
+kss edit notes/servers   # write your first note
+kss ls</code></pre>
+      <p class="warning"><strong>Back up your key file, and remember your passphrase.</strong> <code>kss init</code> says where the key file is. Without both, the store cannot be opened, and there is no way to recover them.</p>
+      <p>The <a href="https://github.com/oberiworks-open/keep-secrets-safe#readme">README</a> covers everything else, including <a href="https://github.com/oberiworks-open/keep-secrets-safe#test-your-backup">testing your backup</a>.</p>
+    </section>
+  </main>
+
+  <footer>
+    <p>Keep Secrets Safe is an <a href="https://github.com/oberiworks-open">OberiWorks</a> project, open source under the <a href="https://github.com/oberiworks-open/keep-secrets-safe/blob/main/LICENSE">Apache-2.0 licence</a>. <a href="https://github.com/oberiworks-open/keep-secrets-safe/issues">Issues</a></p>
+  </footer>
+</body>
+</html>
