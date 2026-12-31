@@ -18,12 +18,22 @@ into `kss`. There is no `age` program to install.
 
 ## Install
 
+On Linux or macOS:
+
+```bash
+curl -fsSL https://oberiworks-open.github.io/keep-secrets-safe/install.sh | bash
+```
+
+It downloads the latest release, checks its SHA-256 and runs the `install.sh`
+inside. Add `-s -- --version X.Y.Z` or `-s -- --bin-dir DIR` after `bash` to
+choose, or `-s -- --uninstall` to remove it.
+
 ```bash
 cargo install --path .
 ```
 
 Or download `keepsecretssafe-<version>-<arch>-linux.tar.gz` from the
-[releases](https://github.com/oberiworks-open/KeepSecretsSafe/releases). It
+[releases](https://github.com/oberiworks-open/keep-secrets-safe/releases). It
 holds `kss` and `kssui` of the same version, the release notes, `install.sh`
 and `uninstall.sh`:
 
