@@ -7,6 +7,13 @@
 //! It expires when the unlock timer would, so a machine that crashed or could
 //! not reach the remote when it locked does not hold the store for good.
 //!
+//! The store is kept in step around the claim: changes are pulled on unlock
+//! (and before a change), and pushed on lock, before the claim is given up, so
+//! the next machine to take it finds them. That happens only when the store is
+//! a repository of its own whose branch already tracks a remote one: `kss`
+//! never pushes or rebases a repository the store merely sits in, and the
+//! first push stays yours to make.
+//!
 //! This guards against mistakes, not against anyone: plain `git`, or a `kss`
 //! from before claims, takes no notice. When the remote cannot be reached the
 //! change is allowed, with a warning. A store with no remote has no claims.
@@ -40,8 +47,6 @@ struct Seen {
     object: Option<String>,
     /// The machine whose unexpired claim it is.
     machine: Option<(Machine, u64)>,
-    /// Whether the remote has commits that this copy lacks.
-    ahead: bool,
 }
 
 impl Seen {
@@ -126,6 +131,73 @@ fn remote(root: &Path) -> Option<String> {
         .or_else(|| all.first().map(|r| r.to_string()))
 }
 
+/// Where the store is pulled from and pushed to: the remote and the branch's
+/// name there. `None` if `kss` is not to sync it.
+fn upstream(root: &Path) -> Option<(String, String)> {
+    let top = say(root, &["rev-parse", "--show-toplevel"])?;
+    if std::fs::canonicalize(top).ok()? != std::fs::canonicalize(root).ok()? {
+        return None;
+    }
+    let branch = say(root, &["symbolic-ref", "--short", "HEAD"])?;
+    let remote = say(root, &["config", &format!("branch.{branch}.remote")])?;
+    let merge = say(root, &["config", &format!("branch.{branch}.merge")])?;
+    Some((remote, merge))
+}
+
+/// How many commits here the remote does not have, as last heard from it.
+fn unpushed(root: &Path) -> u64 {
+    say(root, &["rev-list", "--count", "@{upstream}..HEAD"])
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0)
+}
+
+/// Brings in what the remote has: a fast-forward, or this copy's own commits
+/// put on top. A clash leaves the store exactly as it was.
+fn pull(root: &Path) -> Result<(), String> {
+    let Some((remote, branch)) = upstream(root) else {
+        return Ok(());
+    };
+    if talk(root, &["ls-remote", &remote, &branch])?.is_empty() {
+        return Ok(());
+    }
+    talk(root, &["fetch", "-q", "--no-tags", &remote, &branch])?;
+    if say(root, &["merge-base", "--is-ancestor", "FETCH_HEAD", "HEAD"]).is_some() {
+        return Ok(());
+    }
+    talk(root, &["rebase", "-q", "--autostash", "FETCH_HEAD"]).inspect_err(|_| {
+        // Also when git was given up on half way.
+        let _ = say(root, &["rebase", "--abort"]);
+    })?;
+    Ok(())
+}
+
+/// Sends this copy's commits, first taking in any it lacks.
+fn push(root: &Path) -> Result<(), String> {
+    let Some((remote, branch)) = upstream(root) else {
+        return Ok(());
+    };
+    if unpushed(root) == 0 {
+        return Ok(());
+    }
+    let refspec = format!("HEAD:{branch}");
+    let send = || talk(root, &["push", "-q", &remote, &refspec]).map(drop);
+    send().or_else(|_| pull(root).and_then(|()| send()))
+}
+
+fn not_pulled(why: &str) -> String {
+    format!(
+        "warning: could not bring in the remote's changes ({why}). If both copies changed the \
+         same secret, `kss git pull --rebase` shows which: keep one and redo the other by hand"
+    )
+}
+
+fn not_pushed(why: &str) -> String {
+    format!(
+        "warning: could not push ({why}), so other machines cannot see the changes here yet: \
+         they are pushed at the next lock, or with `kss git push`"
+    )
+}
+
 /// Runs a git command that talks to the remote. It never stops to ask for
 /// anything, and is given up on after `PATIENCE`.
 fn talk(root: &Path, args: &[&str]) -> Result<String, String> {
@@ -195,8 +267,7 @@ fn parse(message: &str) -> Option<(Machine, u64)> {
 }
 
 fn look(root: &Path, remote: &str) -> Result<Seen, String> {
-    let branch = say(root, &["symbolic-ref", "HEAD"]).unwrap_or_default();
-    let listed = talk(root, &["ls-remote", remote, CLAIM_REF, &branch])?;
+    let listed = talk(root, &["ls-remote", remote, CLAIM_REF])?;
     let object_of = |name: &str| {
         listed.lines().find_map(|line| {
             let (object, found) = line.split_once('\t')?;
@@ -213,14 +284,7 @@ fn look(root: &Path, remote: &str) -> Result<Seen, String> {
         }
         None => None,
     };
-    let ahead = object_of(&branch).is_some_and(|theirs| {
-        say(root, &["merge-base", "--is-ancestor", &theirs, "HEAD"]).is_none()
-    });
-    Ok(Seen {
-        object,
-        machine,
-        ahead,
-    })
+    Ok(Seen { object, machine })
 }
 
 /// Moves the claim ref from `old` to `new` (empty to remove it), only if it is
@@ -283,11 +347,8 @@ fn unchecked(why: &str) -> String {
     )
 }
 
-const BEHIND: &str =
-    "warning: the remote has changes this copy does not: `kss git pull` before changing more";
-
 /// Looks, and takes or renews the claim if `until` is given and no one else
-/// has it. Returns who else has it, and warnings.
+/// has it. Returns who else has it, and warnings. Pulls and pushes nothing.
 fn check_as(
     root: &Path,
     me: &Machine,
@@ -315,9 +376,6 @@ fn check_as(
             }
         }
     }
-    if seen.ahead {
-        warnings.push(BEHIND.to_string());
-    }
     (seen.other(me), warnings)
 }
 
@@ -338,11 +396,18 @@ pub fn ensure_writable(root: &Path) -> Result<Vec<String>, String> {
     // one that had it has locked since.
     match check_as(root, &this_machine()?, unlocked_until(root), false) {
         (Some(holder), _) => Err(read_only(&holder)),
-        (None, warnings) => Ok(warnings),
+        (None, mut warnings) => {
+            // So that the change is made to the latest of it.
+            if warnings.is_empty() {
+                warnings.extend(pull(root).err().map(|e| not_pulled(&e)));
+            }
+            Ok(warnings)
+        }
     }
 }
 
-/// Call on unlocking until `until`: claims the store, or says who has it.
+/// Call on unlocking until `until`: claims the store, or says who has it, and
+/// pulls either way.
 pub fn on_unlock(root: &Path, until: u64, take_over: bool) -> Vec<String> {
     if remote(root).is_none() {
         return vec![];
@@ -352,6 +417,9 @@ pub fn on_unlock(root: &Path, until: u64, take_over: bool) -> Vec<String> {
         Err(e) => return vec![unchecked(&e)],
     };
     let (holder, mut lines) = check_as(root, &me, Some(until), take_over);
+    if lines.is_empty() {
+        lines.extend(pull(root).err().map(|e| not_pulled(&e)));
+    }
     if let Some(holder) = holder {
         lines.insert(0, read_only(&holder));
     }
@@ -364,23 +432,77 @@ pub fn holder(root: &Path) -> Option<Holder> {
     check_as(root, &this_machine().ok()?, None, false).0
 }
 
-/// Why the store cannot be changed here, if it cannot.
-pub fn status_line(root: &Path) -> Option<String> {
-    holder(root).map(|h| read_only(&h))
+/// Whether both this copy and the remote, as last heard from it, have commits
+/// the other lacks: a pull that clashed leaves them so.
+fn diverged(root: &Path) -> bool {
+    unpushed(root) > 0
+        && say(root, &["rev-list", "--count", "HEAD..@{upstream}"]).is_some_and(|n| n != "0")
 }
 
-/// Gives up `me`'s claim, if it holds one.
-fn release_as(root: &Path, me: &Machine) -> Result<(), String> {
-    let Some(remote) = remote(root) else {
-        return Ok(());
-    };
-    let seen = look(root, &remote)?;
-    match &seen.machine {
-        Some((machine, _)) if machine.id == me.id => {
-            swap(root, &remote, seen.object.as_deref(), "")
-        }
-        _ => Ok(()),
+/// Why the store cannot be changed here, or what is wrong with keeping it in
+/// step, for `kss status` and the window.
+pub fn status_line(root: &Path) -> Option<String> {
+    if let Some(holder) = holder(root) {
+        return Some(read_only(&holder));
     }
+    upstream(root)?;
+    if diverged(root) {
+        return Some(not_pulled("both copies have changes"));
+    }
+    // While unlocked, changes waiting for the lock are as they should be.
+    (unpushed(root) > 0 && unlocked_until(root).is_none()).then(|| {
+        "warning: there are changes here that are not pushed: they go at the next lock, or with \
+         `kss git push`"
+            .to_string()
+    })
+}
+
+/// Call after committing a change. A machine that has the store unlocked
+/// pushes when it locks; one that does not has no lock coming, so push now.
+pub fn after_change(root: &Path) -> Option<String> {
+    if unlocked_until(root).is_some() {
+        return None;
+    }
+    push(root).err().map(|e| not_pushed(&e))
+}
+
+/// Pushes, then gives up `me`'s claim, in that order: the next machine to take
+/// the store must find the changes there. Nothing is pushed while another
+/// machine holds it.
+fn release_as(root: &Path, me: &Machine) -> Vec<String> {
+    let Some(remote) = remote(root) else {
+        return vec![];
+    };
+    let held = |why: String| {
+        format!(
+            "warning: could not tell the remote this store is locked ({why}); other machines \
+             stay read-only until the unlock would have run out"
+        )
+    };
+    let seen = match look(root, &remote) {
+        Ok(seen) => seen,
+        Err(e) => {
+            let mut lines = vec![held(e.clone())];
+            if unpushed(root) > 0 {
+                lines.push(not_pushed(&e));
+            }
+            return lines;
+        }
+    };
+    if seen.other(me).is_some() {
+        return vec![];
+    }
+    let mut lines: Vec<String> = push(root)
+        .err()
+        .map(|e| not_pushed(&e))
+        .into_iter()
+        .collect();
+    if seen.machine.is_some() {
+        if let Err(e) = swap(root, &remote, seen.object.as_deref(), "") {
+            lines.push(held(e));
+        }
+    }
+    lines
 }
 
 /// Call on locking. Returns what the user should know.
@@ -388,22 +510,10 @@ pub fn release(root: &Path) -> Vec<String> {
     if remote(root).is_none() {
         return vec![];
     }
-    let mut lines = Vec::new();
-    if let Err(e) = this_machine().and_then(|me| release_as(root, &me)) {
-        lines.push(format!(
-            "warning: could not tell the remote this store is locked ({e}); other machines stay \
-             read-only until the unlock would have run out"
-        ));
+    match this_machine() {
+        Ok(me) => release_as(root, &me),
+        Err(e) => vec![not_pushed(&e)],
     }
-    let unpushed = say(root, &["rev-list", "--count", "@{upstream}..HEAD"]);
-    if unpushed.is_some_and(|n| n != "0") {
-        lines.push(
-            "warning: there are changes here that are not pushed, so other machines cannot see \
-             them: `kss git push`"
-                .to_string(),
-        );
-    }
-    lines
 }
 
 #[cfg(test)]
@@ -462,9 +572,9 @@ mod tests {
         assert!(holder.left > Duration::from_secs(590));
         // Looking or unlocking does not take it from them, and neither does
         // releasing what you do not hold.
-        release_as(&b, &linux).unwrap();
+        assert!(release_as(&b, &linux).is_empty());
         assert!(check_as(&b, &linux, None, false).0.is_some());
-        release_as(&a, &mac).unwrap();
+        assert!(release_as(&a, &mac).is_empty());
         assert_eq!(check_as(&b, &linux, later(), false).0, None);
         assert_eq!(
             check_as(&a, &mac, None, false).0.unwrap().host,
@@ -483,13 +593,78 @@ mod tests {
         assert!(check_as(&a, &mac, None, false).0.is_some());
     }
 
+    fn commit(dir: &Path, name: &str, text: &str) {
+        std::fs::write(dir.join(name), text).unwrap();
+        run(dir, &["add", name]);
+        run(dir, &["commit", "-q", "-m", name]);
+    }
+
+    /// Gives the second clone an identity, as a machine that commits has.
+    fn identify(dir: &Path) {
+        for (k, v) in [
+            ("user.name", "t"),
+            ("user.email", "t@example.com"),
+            ("commit.gpgsign", "false"),
+        ] {
+            run(dir, &["config", k, v]);
+        }
+    }
+
     #[test]
-    fn a_copy_that_is_behind_is_told_to_pull() {
+    fn what_one_machine_pushes_on_locking_the_other_pulls() {
         let (_dir, a, b) = shared();
-        run(&a, &["commit", "-q", "--allow-empty", "-m", "second"]);
-        run(&a, &["push", "-q"]);
-        let (_, warnings) = check_as(&b, &machine("linux"), None, false);
-        assert_eq!(warnings, [BEHIND]);
+        identify(&b);
+        let mac = machine("mac");
+        check_as(&a, &mac, later(), false);
+        commit(&a, "one.age", "1");
+        assert!(release_as(&a, &mac).is_empty());
+        assert_eq!(unpushed(&a), 0);
+        // The other has a commit of its own, made offline: both are kept.
+        commit(&b, "two.age", "2");
+        pull(&b).unwrap();
+        assert!(b.join("one.age").is_file() && b.join("two.age").is_file());
+        push(&b).unwrap();
+        pull(&a).unwrap();
+        assert!(a.join("two.age").is_file());
+    }
+
+    #[test]
+    fn a_clash_is_reported_and_leaves_the_store_as_it_was() {
+        let (_dir, a, b) = shared();
+        identify(&b);
+        commit(&a, "one.age", "mac's");
+        push(&a).unwrap();
+        commit(&b, "one.age", "linux's");
+        assert!(pull(&b).is_err());
+        assert!(diverged(&b));
+        assert!(push(&b).is_err());
+        assert_eq!(
+            std::fs::read_to_string(b.join("one.age")).unwrap(),
+            "linux's"
+        );
+        assert_eq!(say(&b, &["status", "--porcelain"]).unwrap(), "");
+        assert!(
+            say(&b, &["symbolic-ref", "HEAD"]).is_some(),
+            "no rebase left"
+        );
+    }
+
+    #[test]
+    fn a_repository_the_store_only_sits_in_is_never_synced() {
+        let (_dir, a, _b) = shared();
+        let store = a.join("secrets");
+        std::fs::create_dir(&store).unwrap();
+        commit(&a, "work.txt", "not the store's to push");
+        assert_eq!(upstream(&store), None);
+        push(&store).unwrap();
+        assert_eq!(unpushed(&a), 1);
+    }
+
+    #[test]
+    fn nothing_is_pushed_before_the_first_push_is_made() {
+        let (_dir, a, _b) = shared();
+        run(&a, &["branch", "--unset-upstream"]);
+        assert_eq!(upstream(&a), None);
     }
 
     #[test]

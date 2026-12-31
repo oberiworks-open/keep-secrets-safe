@@ -16,7 +16,11 @@ pub type Done = Result<Vec<String>, String>;
 /// that fails is a warning, not an error: the change is already saved.
 pub fn committed(store: &Store, paths: &[&Path], message: &str, mut lines: Vec<String>) -> Done {
     match git::commit(&store.root, paths, message) {
-        Ok(note) => lines.extend(note),
+        Ok(Some(note)) => {
+            lines.push(note);
+            lines.extend(claim::after_change(&store.root));
+        }
+        Ok(None) => {}
         Err(e) => lines.push(format!("warning: saved, but not committed: {e}")),
     }
     Ok(lines)
@@ -114,7 +118,11 @@ pub fn rename(store: &Store, from: &Path, to: &Path) -> Done {
         );
     }
     match git::commit_recase(&store.root, &plan.from, &plan.to, &message) {
-        Ok(note) => lines.extend(note),
+        Ok(Some(note)) => {
+            lines.push(note);
+            lines.extend(claim::after_change(&store.root));
+        }
+        Ok(None) => {}
         Err(e) => lines.push(format!("warning: saved, but not committed: {e}")),
     }
     Ok(lines)
