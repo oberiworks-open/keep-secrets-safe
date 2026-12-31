@@ -3,6 +3,36 @@
 All notable changes to this project are documented in this file,
 grouped by release and referenced by short commit SHA.
 
+## v0.15.0, 2026-12-31 ([7643165](https://github.com/oberiworks-open/keep-secrets-safe/commit/7643165))
+
+### Features
+
+- add a website and a curl installer (ticket 008) ([1afb8ca](https://github.com/oberiworks-open/keep-secrets-safe/commit/1afb8ca8f4bd9509dd0a980d91299d904f29a8fa))
+- push a shared store on lock and pull it on unlock ([b01f7fc](https://github.com/oberiworks-open/keep-secrets-safe/commit/b01f7fceddfb0d41646ef772b1c7239ed2944c7f))
+- only one machine at a time can change a shared store ([dd4a89f](https://github.com/oberiworks-open/keep-secrets-safe/commit/dd4a89f0729e42f3681d66c49df0828123665195))
+- kssui on macOS, packaged and released as an application ([d32d5b1](https://github.com/oberiworks-open/keep-secrets-safe/commit/d32d5b151a9b2e59e02e8771d0078453028768c8))
+- share a git-backed store between Linux and macOS ([dfdd0ac](https://github.com/oberiworks-open/keep-secrets-safe/commit/dfdd0acee4133b603620136a11ab481bb5e9d121))
+- run kss on macOS ([865694b](https://github.com/oberiworks-open/keep-secrets-safe/commit/865694b084a910fe17cafb6d753bdd6c96d19654))
+- choose how long to keep the store unlocked (ticket 040) ([cf8859d](https://github.com/oberiworks-open/keep-secrets-safe/commit/cf8859d7279c4f8a169f5a7cc29f9b999985be18))
+- type a password by hand, with Edit and an optional field in New ([d4fd35f](https://github.com/oberiworks-open/keep-secrets-safe/commit/d4fd35fa9a322eba4eeedca48b5201e52bb3932b))
+- Passwords and Notes tabs, overlay for a shown password ([36f78df](https://github.com/oberiworks-open/keep-secrets-safe/commit/36f78df1365fe4cb44ca48fc5624b2c6281bf8bd))
+- open the window at 1648 by 1031 ([8f5bc7c](https://github.com/oberiworks-open/keep-secrets-safe/commit/8f5bc7c56eaa473ccda8958e178f4d70366d83e3))
+- Passwords and Notes regions in the window ([dc789f8](https://github.com/oberiworks-open/keep-secrets-safe/commit/dc789f83df660237a18967d794f5f9b4d542b5ff))
+- passwords and notes in a secret, generator and history backend ([0d37bac](https://github.com/oberiworks-open/keep-secrets-safe/commit/0d37bac283ce53c94563bf501ec68ceecdb05f29))
+
+### Bug Fixes
+
+- a commit made from kssui finds kss for the pre-commit hook ([e258ede](https://github.com/oberiworks-open/keep-secrets-safe/commit/e258edec17897a68e70062dee0c8121e30c770f9))
+- lock the key's memory in a way that works under the default limit (ticket 015) ([979c1e9](https://github.com/oberiworks-open/keep-secrets-safe/commit/979c1e9824a88ec5eee068b299c606827f7de221))
+
+### Other Changes
+
+- one writer at a time for a shared store ([b946da6](https://github.com/oberiworks-open/keep-secrets-safe/commit/b946da6f294ccdef7d421c4b4354ca0dc9e799c8))
+- installing and using Keep Secrets Safe on macOS ([78c012e](https://github.com/oberiworks-open/keep-secrets-safe/commit/78c012e27583956f62ec96a08905b2a7225fc449))
+- kss on macOS and sharing a store with Linux ([4629baa](https://github.com/oberiworks-open/keep-secrets-safe/commit/4629baafc656be9d9711d4ef07adf149c9fc8bb4))
+- build, test and release kss on macOS ([b59093c](https://github.com/oberiworks-open/keep-secrets-safe/commit/b59093c7d5b265812f75eb9a9d41ab240305f708))
+- passwords and notes in kssui, and the file format ([ca794b2](https://github.com/oberiworks-open/keep-secrets-safe/commit/ca794b23d8881778f0b7839a0d9a2cc2d8856f7e))
+
 ## v0.14.0, 2026-12-06 ([3652199](https://github.com/oberiworks-open/KeepSecretsSafe/commit/3652199))
 
 ### Features

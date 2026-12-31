@@ -35,6 +35,8 @@ jobs:
         run: bash tests/check-release-notes.sh
       - name: Release bundle, install and uninstall scripts
         run: bash tests/uninstall.sh
+      - name: curl installer tests
+        run: bash tests/install-curl.sh
 
   # kssui needs Tauri's system libraries and a Trunk build of its front end
   # (the window's pages are embedded at compile time), so it has its own job.
@@ -62,3 +64,34 @@ jobs:
         run: cargo clippy --locked -p kssui-ui --target wasm32-unknown-unknown -- -D warnings
       - name: Tests
         run: cargo test --locked --workspace
+
+  # kss and kssui on macOS, on Apple silicon and on Intel.
+  macos:
+    name: macos (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    steps:
+      - name: Checkout
+        uses: lite-actions/git-checkout@90733d329cd6c632c7597660341002e1a1377c44 # v1.1.0
+        with:
+          persist-credentials: false
+      - name: Install Rust (stable + clippy)
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+      - name: Install what kssui needs
+        run: scripts/install-kssui-build-deps.sh
+      - name: Build the front end
+        working-directory: kssui/ui
+        run: trunk build --release
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test --locked --workspace
+      # The system's bash is 3.2, older than the one the other tests meet.
+      - name: curl installer tests
+        run: /bin/bash tests/install-curl.sh

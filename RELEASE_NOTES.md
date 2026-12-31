@@ -1,28 +1,33 @@
 # KeepSecretsSafe
 
-## v0.14.1
+## v0.15.0
 
-Released 2026-12-08.
+### Before you upgrade
 
-### Licence
-
-- From this release KeepSecretsSafe is licensed under Apache-2.0 instead of
-  BSD-3-Clause. It keeps the same freedoms and adds an express patent grant. The
-  copyright holder is OberiWorks Ltd and KeepSecretsSafe contributors, and the
-  `NOTICE` file, now included in the release bundle, says so. Versions up to
-  0.14.0 stay under BSD-3-Clause.
-- Contributions now need a `Signed-off-by` line (`git commit -s`), the Developer
-  Certificate of Origin. `CONTRIBUTING.md` explains it.
+- A git-backed store whose branch tracks a remote now syncs by itself: it
+  pushes when the store locks, or at once for a change made while locked, and
+  pulls when it is unlocked. Commits you have not pushed yet go with the first
+  of these. To keep a store local, remove its branch's upstream
+  (`kss git branch --unset-upstream`).
+- While one machine has a shared store unlocked, it is read-only on the others.
 
 ### Features
 
-- `kss store delete` now says where the store's key file is, and that it was left
-  in place. For a store on the old shared key it says other stores still use that
-  file. `kss` never deletes a key file.
+- add a website and a curl installer (ticket 008)
+- push a shared store on lock and pull it on unlock
+- only one machine at a time can change a shared store
+- kssui on macOS, packaged and released as an application
+- share a git-backed store between Linux and macOS
+- run kss on macOS
+- choose how long to keep the store unlocked (ticket 040)
+- type a password by hand, with Edit and an optional field in New
+- Passwords and Notes tabs, overlay for a shown password
+- open the window at 1648 by 1031
+- Passwords and Notes regions in the window
+- passwords and notes in a secret, generator and history backend
 
-### Fixed
+### Fixes
 
-- Fixed `kssui` opening as a borderless panel that could not be resized and hid
-  itself when you clicked away. If `kssui --panel` was already running, starting
-  `kssui` without `--panel` now turns that panel into the ordinary window, with a
-  frame, resizable, and staying open when focus moves.
+- a commit made from kssui finds kss for the pre-commit hook
+- lock the key's memory in a way that works under the default limit (ticket 015)
+

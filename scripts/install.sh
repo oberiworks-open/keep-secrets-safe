@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Installs kss and kssui from the release archive, with kssui's launcher entry
-# and icon, which is also what gives its window an icon in the dock.
+# Installs kss and kssui from the release archive. On Linux, with kssui's
+# launcher entry and icon, which is also what gives its window an icon in the
+# dock. On macOS, kss on your PATH and "Keep Secrets Safe" in ~/Applications.
 #
 #   ./install.sh [--bin-dir DIR]
 #
@@ -31,7 +32,14 @@ while [ $# -gt 0 ]; do
 done
 
 here="$(cd "$(dirname "$0")" && pwd)"
-for f in kss kssui kssui.desktop kssui.png; do
+# The macOS archive holds kssui as an application.
+app="Keep Secrets Safe.app"
+if [ -d "$here/$app" ]; then
+  needed=(kss "$app/Contents/MacOS/kssui")
+else
+  needed=(kss kssui kssui.desktop kssui.png)
+fi
+for f in "${needed[@]}"; do
   [ -f "$here/$f" ] || die "$f is not beside this script: run it from the unpacked release archive"
 done
 
@@ -56,6 +64,23 @@ data="${XDG_DATA_HOME:-$HOME/.local/share}"
 # An agent started by the old kss would keep running; make it start afresh.
 if [ -x "$bin_dir/kss" ]; then
   "$bin_dir/kss" lock > /dev/null 2>&1 || true
+fi
+
+if [ -d "$here/$app" ]; then
+  install -m 755 "$here/kss" "$bin_dir/"
+  apps="$HOME/Applications"
+  mkdir -p "$apps"
+  rm -rf "${apps:?}/$app"
+  cp -R "$here/$app" "$apps/"
+  echo "Installed kss in $bin_dir and Keep Secrets Safe in $apps."
+  echo "If Keep Secrets Safe is running, quit it and open it again."
+  echo "Downloaded with a browser? macOS will not open it until you run:"
+  echo "  xattr -dr com.apple.quarantine \"$apps/$app\" \"$bin_dir/kss\""
+  case ":$PATH:" in
+    *":$bin_dir:"*) ;;
+    *) echo "note: $bin_dir is not on your PATH" ;;
+  esac
+  exit 0
 fi
 
 install -m 755 "$here/kss" "$here/kssui" "$bin_dir/"

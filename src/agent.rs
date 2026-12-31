@@ -9,8 +9,8 @@
 //!
 //! The agent never hands out the key. A client sends an age file and gets
 //! the plaintext back, over a socket in `$XDG_RUNTIME_DIR/kss/` (directory
-//! 0700, socket 0600). The agent makes itself non-dumpable (no ptrace, no
-//! core dumps) and locks the memory that holds the key out of swap. Only those
+//! 0700, socket 0600; macOS uses its per-user temporary directory, see
+//! `platform`). The agent keeps debuggers out and dumps no core and locks the memory that holds the key out of swap. Only those
 //! pages are locked, so it fits under the default `RLIMIT_MEMLOCK`; `kss unlock`
 //! says so when the system refuses.
 
@@ -116,10 +116,9 @@ fn now() -> u64 {
 // ---- the socket and its messages ------------------------------------------
 
 fn socket_path() -> Result<PathBuf, String> {
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
-        .filter(|d| !d.is_empty())
+    let runtime = crate::platform::runtime_dir()
         .ok_or("XDG_RUNTIME_DIR is not set, so there is no private place for the agent's socket")?;
-    Ok(PathBuf::from(runtime).join("kss").join("agent.sock"))
+    Ok(runtime.join("kss").join("agent.sock"))
 }
 
 /// A Unix socket path must fit in `sun_path` (108 bytes on Linux, 104 on
@@ -221,8 +220,11 @@ pub fn lock() -> Result<Vec<String>, String> {
     if !is_running() {
         return Ok(vec!["already locked".to_string()]);
     }
-    request(LOCK, b"")?;
-    Ok(vec!["locked".to_string()])
+    // The reply carries anything the user should know about a shared store.
+    let said = request(LOCK, b"")?;
+    let mut lines = vec!["locked".to_string()];
+    lines.extend(String::from_utf8_lossy(&said).lines().map(str::to_string));
+    Ok(lines)
 }
 
 /// `kss status`.
@@ -235,10 +237,10 @@ pub fn status() -> Result<Vec<String>, String> {
 
 /// `kss unlock`: ask for the passphrase here, open the store's key, then hand it
 /// to a background agent over a pipe (never a file).
-pub fn unlock(root: &Path, timeout: Option<&str>) -> Result<Vec<String>, String> {
+pub fn unlock(root: &Path, timeout: Option<&str>, take_over: bool) -> Result<Vec<String>, String> {
     // Fail before asking if there is nothing to unlock.
     check_can_unlock(timeout)?;
-    start(ask_and_open_key(root)?, timeout)
+    start(root, ask_and_open_key(root)?, timeout, take_over)
 }
 
 /// Like `unlock`, with a passphrase the caller already has, for `kssui`.
@@ -260,7 +262,7 @@ pub fn unlock_with(
         }
         lock()?;
     }
-    start(key, timeout)
+    start(root, key, timeout, false)
 }
 
 fn check_can_unlock(timeout: Option<&str>) -> Result<(), String> {
@@ -290,7 +292,12 @@ fn agent_program() -> Result<PathBuf, String> {
     })
 }
 
-fn start(text: Zeroizing<String>, timeout: Option<&str>) -> Result<Vec<String>, String> {
+fn start(
+    root: &Path,
+    text: Zeroizing<String>,
+    timeout: Option<&str>,
+    take_over: bool,
+) -> Result<Vec<String>, String> {
     use std::os::unix::process::CommandExt;
     let after = lock_after(timeout)?;
     parse_key(&text)?;
@@ -299,6 +306,9 @@ fn start(text: Zeroizing<String>, timeout: Option<&str>) -> Result<Vec<String>, 
     let mut command = Command::new(agent_program()?);
     command
         .args(["__agent", "--lock-at", &lock_at.to_string()])
+        // So that it can give up its claim on a shared store when it locks.
+        .arg("--store")
+        .arg(root)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         // Only read if the agent fails to start; it writes nothing once serving.
@@ -327,6 +337,7 @@ fn start(text: Zeroizing<String>, timeout: Option<&str>) -> Result<Vec<String>, 
             if key_memory_locked() == Some(false) {
                 lines.push(NOT_LOCKED.to_string());
             }
+            lines.extend(crate::claim::on_unlock(root, lock_at, take_over));
             return Ok(lines);
         }
         if let Ok(Some(status)) = child.try_wait() {
@@ -354,13 +365,21 @@ const NOT_LOCKED: &str = "warning: the system would not lock the key's memory, s
 
 type Keys = Arc<Mutex<Option<Vec<age::x25519::Identity>>>>;
 
-/// Forgets the key (age zeroizes it on drop), removes the socket, exits.
-fn shut(keys: &Keys, socket: &Path) -> ! {
+/// Forgets the key (age zeroizes it on drop), removes the socket, gives up
+/// the claim on a shared store, tells `asker` how that went, and exits.
+fn shut(keys: &Keys, socket: &Path, root: &Path, asker: Option<&mut UnixStream>) -> ! {
+    // Held until the process ends: several things can ask for a lock at once.
+    static SHUTTING: Mutex<()> = Mutex::new(());
+    let _only = SHUTTING.lock().unwrap_or_else(|p| p.into_inner());
     match keys.lock() {
         Ok(mut k) => *k = None,
         Err(poisoned) => *poisoned.into_inner() = None,
     }
     let _ = std::fs::remove_file(socket);
+    let said = crate::claim::release(root);
+    if let Some(stream) = asker {
+        let _ = write_frame(stream, OK, said.join("\n").as_bytes());
+    }
     std::process::exit(0)
 }
 
@@ -407,10 +426,8 @@ fn handle(stream: &mut UnixStream, keys: &Keys, lock_at: u64, locked: bool) -> b
             let _ = write_frame(stream, OK, &left.to_be_bytes());
             false
         }
-        LOCK => {
-            let _ = write_frame(stream, OK, b"");
-            true
-        }
+        // Answered by `shut`, once it is done.
+        LOCK => true,
         _ => {
             let _ = write_frame(stream, ERR, b"unknown request");
             false
@@ -440,13 +457,11 @@ fn lock_pages(ptr: *const u8, len: usize) -> bool {
     }
 }
 
-pub fn serve(lock_at: u64) -> ExitCode {
+pub fn serve(lock_at: u64, root: &Path) -> ExitCode {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-    // SAFETY: plain libc calls on this process, no pointers involved.
+    crate::platform::harden_process();
+    // SAFETY: a plain libc call on this process, no pointers involved.
     unsafe {
-        // No ptrace by other processes, no core dumps.
-        let zero: libc::c_ulong = 0;
-        libc::prctl(libc::PR_SET_DUMPABLE, zero, zero, zero, zero);
         libc::signal(libc::SIGHUP, libc::SIG_IGN);
     }
     // The key's text is read into memory that is locked first, so it is never
@@ -501,11 +516,12 @@ pub fn serve(lock_at: u64) -> ExitCode {
     {
         let keys = keys.clone();
         let socket = socket.clone();
+        let root = root.to_path_buf();
         std::thread::spawn(move || {
             while now() < lock_at {
                 std::thread::sleep(Duration::from_secs(1));
             }
-            shut(&keys, &socket);
+            shut(&keys, &socket, &root, None);
         });
     }
 
@@ -513,14 +529,15 @@ pub fn serve(lock_at: u64) -> ExitCode {
     {
         let keys = keys.clone();
         let socket = socket.clone();
-        crate::lockwatch::spawn(Arc::new(move || shut(&keys, &socket)));
+        let root = root.to_path_buf();
+        crate::lockwatch::spawn(Arc::new(move || shut(&keys, &socket, &root, None)));
     }
 
     for stream in listener.incoming() {
         let Ok(mut stream) = stream else { continue };
         let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
         if handle(&mut stream, &keys, lock_at, locked) {
-            shut(&keys, &socket);
+            shut(&keys, &socket, root, Some(&mut stream));
         }
     }
     ExitCode::SUCCESS

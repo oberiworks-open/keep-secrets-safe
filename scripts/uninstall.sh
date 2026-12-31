@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Removes kss, kssui and kssui's launcher entry and icon. It never touches your
+# Removes kss, kssui and kssui's launcher entry and icon (on macOS, the
+# application in ~/Applications). It never touches your
 # store, your key or your settings.
 #
 #   ./uninstall.sh [--bin-dir DIR] [--dry-run]
@@ -69,6 +70,18 @@ for f in "${files[@]}"; do
   fi
   removed=$((removed + 1))
 done
+
+app="$HOME/Applications/Keep Secrets Safe.app"
+if [ -d "$app" ]; then
+  if [ "$dry_run" = true ]; then
+    echo "would remove $app"
+  else
+    rm -rf -- "$app"
+    echo "removed $app"
+  fi
+  removed=$((removed + 1))
+fi
+
 [ "$removed" -gt 0 ] || echo "nothing to remove in $bin_dir"
 
 # So that the desktop does not go on listing an icon that has gone.

@@ -10,6 +10,7 @@
     "allow-lock",
     "allow-stores",
     "allow-list",
+    "allow-read-only",
     "allow-show",
     "allow-add",
     "allow-remove",

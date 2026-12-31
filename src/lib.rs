@@ -3,12 +3,14 @@
 //! drift apart.
 
 pub mod agent;
+pub mod claim;
 pub mod crypto;
 pub mod edit;
 pub mod git;
 pub mod import;
 pub mod lockwatch;
 pub mod ops;
+pub mod platform;
 pub mod store;
 pub mod stores;
 

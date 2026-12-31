@@ -28,7 +28,8 @@ enum Commands {
     /// open the store, and there is no way to recover it if you forget it
     Init {
         /// Back the store with git: every change becomes a commit. A local
-        /// repository only: nothing is created on a remote or pushed
+        /// repository only: nothing is created on a remote or pushed. On a
+        /// cloned store, adds the pre-commit check, which git does not copy
         #[arg(long)]
         git: bool,
     },
@@ -50,7 +51,7 @@ enum Commands {
     Edit {
         name: PathBuf,
         /// Allow the decrypted copy in the system temp directory when
-        /// XDG_RUNTIME_DIR is not set
+        /// XDG_RUNTIME_DIR is not set (as it never is on macOS)
         #[arg(long)]
         tmp_ok: bool,
         /// Save a changed secret without asking
@@ -80,12 +81,18 @@ enum Commands {
     Check,
     /// Unlock: ask for the passphrase once and keep the store open in a
     /// background agent. It locks again after 15 minutes (counted from now,
-    /// not from last use), when the screen locks, and on sleep or shutdown
+    /// not from last use), when the screen locks, and on sleep or shutdown.
+    /// While a store shared through a git remote is unlocked here, other
+    /// machines can only read it
     Unlock {
         /// How long until it locks: 90s, 15m, 1h [default: KSS_LOCK_AFTER,
         /// else lock_after in ~/.config/keepsecretssafe/config.toml, else 15m]
         #[arg(long)]
         timeout: Option<String>,
+        /// For a shared store that another machine has unlocked: make this
+        /// the machine that can change it. For one that is lost or stuck
+        #[arg(long)]
+        take_over: bool,
     },
     /// Lock now: the agent forgets the key and exits
     Lock,
@@ -170,7 +177,7 @@ enum SecretCmd {
     Edit {
         name: PathBuf,
         /// Allow the decrypted copy in the system temp directory when
-        /// XDG_RUNTIME_DIR is not set
+        /// XDG_RUNTIME_DIR is not set (as it never is on macOS)
         #[arg(long)]
         tmp_ok: bool,
         /// Save a changed secret without asking
@@ -188,10 +195,12 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Commands::Init { git } => init(&root, git),
         Commands::Passwd => passwd(&root),
-        Commands::Unlock { timeout } => agent::unlock(&root, timeout.as_deref()),
+        Commands::Unlock { timeout, take_over } => {
+            agent::unlock(&root, timeout.as_deref(), take_over)
+        }
         Commands::Lock => agent::lock(),
-        Commands::Status => status(),
-        Commands::Agent { lock_at } => return agent::serve(lock_at),
+        Commands::Status => status(&root),
+        Commands::Agent { lock_at } => return agent::serve(lock_at, &root),
         Commands::Store { command } => store_cmd(&root, command),
         command => match Store::open(&root) {
             Err(e) => Err(e),
@@ -382,6 +391,15 @@ fn init(root: &Path, with_git: bool) -> Done {
             ));
         }
         if git::is_repo(&store.root) {
+            // A clone: git does not bring hooks with it.
+            if store.root.join(".git").is_dir() && git::install_hook(&store.root)? {
+                lines.push(
+                    "added the pre-commit hook that runs `kss check`: git does not copy \
+                     hooks when it clones"
+                        .to_string(),
+                );
+                return Ok(lines);
+            }
             return Err(format!(
                 "{} is already a kss store inside a git repository; nothing to do",
                 root.display()
@@ -464,8 +482,9 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 /// `kss status`: whether the agent is unlocked and which store's key it holds.
-fn status() -> Done {
+fn status(root: &Path) -> Done {
     let mut lines = agent::status()?;
+    lines.extend(keepsecretssafe::claim::status_line(root));
     let open = agent::public_keys();
     if !open.is_empty() {
         let dir = stores::stores_dir()?;
@@ -487,7 +506,11 @@ fn status() -> Done {
 
 /// Whether `dir` exists and has anything in it.
 fn non_empty_dir(dir: &Path) -> bool {
-    std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_some())
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries
+            .flatten()
+            .any(|e| !store::is_finder_litter(&e.file_name()))
+    })
 }
 
 /// Makes the store a git repository: `git init`, the `.gitignore` that lets
@@ -692,7 +715,17 @@ fn check(store: &Store) -> Done {
     }
     let mut bad = Vec::new();
     let mut good = 0;
-    for name in git::tracked(&store.root)? {
+    let tracked = git::tracked(&store.root)?;
+    let mut spellings = std::collections::HashMap::new();
+    for name in &tracked {
+        if let Some(other) = spellings.insert(store::fold_case(name.as_ref()), name) {
+            bad.push(format!(
+                "{other} and {name} differ only in case, and macOS can keep only one: \
+                 rename one with `kss secret rename`"
+            ));
+        }
+    }
+    for name in tracked {
         let file = Path::new(&name);
         let base = file.file_name().map(|n| n.to_string_lossy().into_owned());
         if matches!(base.as_deref(), Some(".gitkeep" | ".gitignore")) || name == RECIPIENT_FILE {
