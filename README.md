@@ -512,8 +512,30 @@ kss ls
 Check that the copy works by running `kss show` on the new machine before you
 rely on it.
 
-**Keeping them in step.** Every change is a commit, and nothing is pushed
-for you:
+**One writer at a time.** While a shared store is unlocked on one machine, the
+others can read it but not change it:
+
+```
+kss: read-only: Tims-MacBook has this store unlocked, for up to 12m 03s more. ...
+```
+
+It can be changed again as soon as that machine locks, by `kss lock`, its
+timer, its screen lock or sleep. To do this `kss` keeps a small claim on the
+store's remote (the git ref `refs/kss/writer`, outside the history), so
+`kss unlock`, `kss lock`, `kss status` and each change now contact the remote,
+without ever stopping to ask for a password. An ssh key with a passphrase
+therefore needs to be in your ssh agent.
+
+- **No connection:** the change is allowed, with a warning.
+- **A machine lost, or stuck unlocked:** its claim runs out when its unlock
+  timer would have. To take over sooner: `kss lock`, then
+  `kss unlock --take-over`.
+- **It guards against mistakes only.** Plain `git`, and older versions of
+  `kss`, take no notice of the claim.
+
+**Keeping them in step.** Every change is a commit, and your commits are not
+pushed for you. `kss lock` warns if you have changes that are not pushed, and a
+change warns if the remote has some you lack:
 
 ```bash
 kss git pull          # before you start
