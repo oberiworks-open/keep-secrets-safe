@@ -517,6 +517,23 @@ fn Open(status: RwSignal<Status>, store: String) -> impl IntoView {
     });
     reload.run(());
 
+    // Another machine can unlock a shared store, or lock it, at any time. Each
+    // check asks the store's remote, so not too often.
+    let read_only = RwSignal::new(None::<String>);
+    let check = move || {
+        let store = store.get_value();
+        spawn_local(async move {
+            if let Ok(now) = api::read_only(&store).await {
+                // The answer can come after the store has locked.
+                let _ = read_only.try_set(now);
+            }
+        })
+    };
+    check();
+    if let Ok(timer) = set_interval_with_handle(check, Duration::from_secs(20)) {
+        on_cleanup(move || timer.clear());
+    }
+
     let lock_now = move |_| {
         // Drop whatever is on the page before asking to lock.
         pane.set(Pane::Empty);
@@ -576,6 +593,11 @@ fn Open(status: RwSignal<Status>, store: String) -> impl IntoView {
                 </button>
             </div>
         </header>
+        {move || {
+            read_only
+                .get()
+                .map(|why| view! { <p class=format!("px-4 py-2 {ERROR}") role="status">{why}</p> })
+        }}
         <div class="flex min-h-0 flex-1">
             <nav class="on-panel flex w-72 min-h-0 flex-col gap-2 border-r border-divider p-3">
                 <div class="flex gap-2">

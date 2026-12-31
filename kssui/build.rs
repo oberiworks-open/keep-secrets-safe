@@ -7,6 +7,7 @@ const COMMANDS: &[&str] = &[
     "lock",
     "stores",
     "list",
+    "read_only",
     "show",
     "add",
     "remove",

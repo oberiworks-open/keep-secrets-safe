@@ -3,6 +3,7 @@
 //! auto-commit and returns what happened as lines for the front end to show.
 //! Asking "are you sure?" and printing are the front end's job.
 
+use crate::claim;
 use crate::crypto::{encrypt, recipient, Opener, Plain};
 use crate::git;
 use crate::store::{fold_case, read, write_atomic, Store};
@@ -15,7 +16,11 @@ pub type Done = Result<Vec<String>, String>;
 /// that fails is a warning, not an error: the change is already saved.
 pub fn committed(store: &Store, paths: &[&Path], message: &str, mut lines: Vec<String>) -> Done {
     match git::commit(&store.root, paths, message) {
-        Ok(note) => lines.extend(note),
+        Ok(Some(note)) => {
+            lines.push(note);
+            lines.extend(claim::after_change(&store.root));
+        }
+        Ok(None) => {}
         Err(e) => lines.push(format!("warning: saved, but not committed: {e}")),
     }
     Ok(lines)
@@ -51,6 +56,7 @@ pub fn put(
     plain: &[u8],
     replace: bool,
 ) -> Result<(String, Vec<String>), String> {
+    let warnings = claim::ensure_writable(&store.root)?;
     let dest = store.target(name)?;
     let existed = dest.exists();
     let shown = store.name(&dest);
@@ -63,26 +69,26 @@ pub fn put(
         store,
         &[dest.as_path()],
         &format!("{verb}: {shown}"),
-        vec![],
+        warnings,
     )?;
     Ok((shown, lines))
 }
 
 /// Deletes the secret `name`. The caller has already asked for confirmation.
 pub fn delete(store: &Store, name: &Path) -> Done {
+    let mut lines = claim::ensure_writable(&store.root)?;
     let path = store.existing(name)?;
     let shown = store.name(&path);
     std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    committed(
-        store,
-        &[path.as_path()],
-        &format!("delete: {shown}"),
-        vec![format!("deleted {shown}")],
-    )
+    committed(store, &[path.as_path()], &format!("delete: {shown}"), {
+        lines.push(format!("deleted {shown}"));
+        lines
+    })
 }
 
 /// Renames a secret, or moves a folder of them.
 pub fn rename(store: &Store, from: &Path, to: &Path) -> Done {
+    let mut lines = claim::ensure_writable(&store.root)?;
     let plan = store.plan_move(from, to)?;
     let count = if plan.is_dir {
         store
@@ -102,7 +108,7 @@ pub fn rename(store: &Store, from: &Path, to: &Path) -> Done {
         format!("renamed {old} -> {new}")
     };
     let message = format!("update: rename {old} to {new}");
-    let mut lines = vec![what];
+    lines.push(what);
     if fold_case(plan.from.as_os_str()) != fold_case(plan.to.as_os_str()) {
         return committed(
             store,
@@ -112,7 +118,11 @@ pub fn rename(store: &Store, from: &Path, to: &Path) -> Done {
         );
     }
     match git::commit_recase(&store.root, &plan.from, &plan.to, &message) {
-        Ok(note) => lines.extend(note),
+        Ok(Some(note)) => {
+            lines.push(note);
+            lines.extend(claim::after_change(&store.root));
+        }
+        Ok(None) => {}
         Err(e) => lines.push(format!("warning: saved, but not committed: {e}")),
     }
     Ok(lines)

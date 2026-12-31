@@ -143,6 +143,9 @@ fn export(args: &ImportArgs) -> Result<Field, String> {
 }
 
 pub fn import(store: &Store, args: &ImportArgs) -> Result<Imported, String> {
+    for warning in crate::claim::ensure_writable(&store.root)? {
+        eprintln!("kss: {warning}");
+    }
     if !args.database.is_file() {
         return Err(format!("{}: no such file", args.database.display()));
     }

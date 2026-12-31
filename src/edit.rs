@@ -88,6 +88,11 @@ pub fn edit(
     tmp_ok: bool,
     approve: impl FnOnce(&str) -> Result<(), String>,
 ) -> Result<Option<Edited>, String> {
+    // Before the editor opens, so no typing is lost to a refusal.
+    let warnings = crate::claim::ensure_writable(&store.root)?;
+    for warning in warnings {
+        eprintln!("kss: {warning}");
+    }
     let (path, original) = match store.resolve(name)? {
         Some(path) => {
             let plain = Opener::load(&store.root)?
@@ -119,13 +124,21 @@ pub fn edit(
     );
     drop(temp); // removes the decrypted copy
 
-    save(
+    let mut saved = save(
         store,
         path,
         original.as_ref().map(|p| &p[..]),
         &edited,
         approve,
-    )
+    )?;
+    // Saved all the same: throwing the typing away would be worse.
+    if let (Some(edited), Some(holder)) = (&mut saved, crate::claim::holder(&store.root)) {
+        edited.message.push_str(&format!(
+            " (warning: {} unlocked the store while you were editing)",
+            holder.host
+        ));
+    }
+    Ok(saved)
 }
 
 /// Encrypts `edited` into `path`, unless there is nothing to save or

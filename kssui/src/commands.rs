@@ -6,7 +6,7 @@ use crate::generate;
 use crate::secrets::{self, Undo};
 use keepsecretssafe::crypto::Opener;
 use keepsecretssafe::store::{Store, default_root};
-use keepsecretssafe::{SecretString, agent, ops, stores};
+use keepsecretssafe::{SecretString, agent, claim, ops, stores};
 use kssui_model::{
     Changed, GenerateOptions, Generated, KeepFor, PastValue, SecretView, Shown, Status, Stores,
 };
@@ -157,20 +157,27 @@ pub fn status() -> Status {
 
 /// Opens the chosen store's key with `passphrase` and starts the agent, the same one
 /// `kss unlock` starts, so the command line is unlocked too.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn unlock(store: String, passphrase: String, keep: KeepFor) -> Result<Status, String> {
     let store = self::store(&store)?;
     agent::unlock_with(&store.root, SecretString::from(passphrase), keep.timeout())?;
     Ok(current())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn lock(undo: State<UndoState>) -> Result<Status, String> {
     if let Ok(mut guard) = undo.0.lock() {
         guard.clear();
     }
     agent::lock()?;
     Ok(current())
+}
+
+/// Why the store cannot be changed here, if another machine has it unlocked.
+/// Off the main thread: it asks the store's remote.
+#[tauri::command(async)]
+pub fn read_only(store: String) -> Result<Option<String>, String> {
+    Ok(claim::status_line(&self::store(&store)?.root))
 }
 
 #[tauri::command]
@@ -207,7 +214,7 @@ pub fn show(store: String, name: String) -> Result<Shown, String> {
 }
 
 /// A new secret. A name already in the store is an error, not a replacement.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn add(store: String, name: String, text: String) -> Result<Vec<String>, String> {
     unlocked()?;
     let (_, lines) = ops::put(
@@ -220,13 +227,13 @@ pub fn add(store: String, name: String, text: String) -> Result<Vec<String>, Str
 }
 
 /// Deletes a secret. The window asks "are you sure?" before it calls this.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn remove(store: String, name: String) -> Result<Vec<String>, String> {
     unlocked()?;
     ops::delete(&self::store(&store)?, &clean(&name)?)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn rename(store: String, from: String, to: String) -> Result<Vec<String>, String> {
     unlocked()?;
     ops::rename(&self::store(&store)?, &clean(&from)?, &clean(&to)?)
@@ -271,7 +278,7 @@ pub fn secret_notes(store: String, name: String) -> Result<String, String> {
 }
 
 /// New notes. The passwords are kept exactly as they are.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_notes(
     store: String,
     name: String,
@@ -301,7 +308,7 @@ pub fn entry_value(store: String, name: String, entry: String) -> Result<String,
     Ok(value.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn entry_add(
     store: String,
     name: String,
@@ -321,7 +328,7 @@ pub fn entry_add(
 }
 
 /// A new value for a password. The window asks "are you sure?" first.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn entry_set(
     store: String,
     name: String,
@@ -341,7 +348,7 @@ pub fn entry_set(
 }
 
 /// Deletes a password. The window asks "are you sure?" first.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn entry_delete(
     store: String,
     name: String,
@@ -359,7 +366,7 @@ pub fn entry_delete(
 }
 
 /// Takes back the latest update or delete made while the secret was open.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn entry_undo(store: String, name: String, undo: State<UndoState>) -> Result<Changed, String> {
     let mut undo = open_state(&undo)?;
     secrets::undo_last(

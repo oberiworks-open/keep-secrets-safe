@@ -82,6 +82,11 @@ pub async fn list(store: &str) -> Result<Vec<String>, String> {
     call("list", &Store { store }).await
 }
 
+/// Why the store cannot be changed here, if another machine has it unlocked.
+pub async fn read_only(store: &str) -> Result<Option<String>, String> {
+    call("read_only", &Store { store }).await
+}
+
 pub async fn show(store: &str, name: &str) -> Result<Shown, String> {
     call("show", &Name { store, name }).await
 }

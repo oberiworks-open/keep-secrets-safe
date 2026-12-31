@@ -35,6 +35,8 @@ jobs:
         run: bash tests/check-release-notes.sh
       - name: Release bundle, install and uninstall scripts
         run: bash tests/uninstall.sh
+      - name: curl installer tests
+        run: bash tests/install-curl.sh
 
   # kssui needs Tauri's system libraries and a Trunk build of its front end
   # (the window's pages are embedded at compile time), so it has its own job.
@@ -90,3 +92,6 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Tests
         run: cargo test --locked --workspace
+      # The system's bash is 3.2, older than the one the other tests meet.
+      - name: curl installer tests
+        run: /bin/bash tests/install-curl.sh

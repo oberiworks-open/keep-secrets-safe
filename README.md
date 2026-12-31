@@ -18,12 +18,22 @@ into `kss`. There is no `age` program to install.
 
 ## Install
 
+On Linux or macOS:
+
+```bash
+curl -fsSL https://oberiworks-open.github.io/keep-secrets-safe/install.sh | bash
+```
+
+It downloads the latest release, checks its SHA-256 and runs the `install.sh`
+inside. Add `-s -- --version X.Y.Z` or `-s -- --bin-dir DIR` after `bash` to
+choose, or `-s -- --uninstall` to remove it.
+
 ```bash
 cargo install --path .
 ```
 
 Or download `keepsecretssafe-<version>-<arch>-linux.tar.gz` from the
-[releases](https://github.com/oberiworks-open/KeepSecretsSafe/releases). It
+[releases](https://github.com/oberiworks-open/keep-secrets-safe/releases). It
 holds `kss` and `kssui` of the same version, the release notes, `install.sh`
 and `uninstall.sh`:
 
@@ -463,9 +473,9 @@ that nothing is published unless you chose to.
    git calls the first branch `main` or `master`. For a named store, put
    `--store NAME` before `git`: `kss --store work git push -u origin HEAD`.
 
-After that, each change is still only committed on your machine. Run
-`kss git push` when you want the remote to catch up. Nothing is pushed
-automatically.
+After that first push, `kss` pushes when you lock and pulls when you unlock
+(see [Use on more than one machine](#use-on-more-than-one-machine)). Before it,
+nothing is sent anywhere.
 
 Commit messages use the simple style `add: <name>`, `update: <name>` and
 `delete: <name>`. Set `KSS_NO_COMMIT=1` to turn that off.
@@ -512,14 +522,44 @@ kss ls
 Check that the copy works by running `kss show` on the new machine before you
 rely on it.
 
-**Keeping them in step.** Every change is a commit, and nothing is pushed
-for you:
+**One writer at a time.** While a shared store is unlocked on one machine, the
+others can read it but not change it:
 
-```bash
-kss git pull          # before you start
-# ... kss secret add, kss edit ...
-kss git push          # when you finish
 ```
+kss: read-only: Tims-MacBook has this store unlocked, for up to 12m 03s more. ...
+```
+
+It can be changed again as soon as that machine locks, by `kss lock`, its
+timer, its screen lock or sleep. To do this `kss` keeps a small claim on the
+store's remote (the git ref `refs/kss/writer`, outside the history), so
+`kss unlock`, `kss lock`, `kss status` and each change now contact the remote,
+without ever stopping to ask for a password. An ssh key with a passphrase
+therefore needs to be in your ssh agent.
+
+- **No connection:** the change is allowed, with a warning.
+- **A machine lost, or stuck unlocked:** its claim runs out when its unlock
+  timer would have. To take over sooner: `kss lock`, then
+  `kss unlock --take-over`.
+- **It guards against mistakes only.** Plain `git`, and older versions of
+  `kss`, take no notice of the claim.
+
+**Keeping them in step.** `kss` does it for you:
+
+- **On unlock**, and before a change, it pulls.
+- **On lock**, by any route, it pushes, then gives up the claim.
+- A change made while the store is locked is pushed straight away.
+
+It only does this when the store is a repository of its own and its branch
+already tracks a remote one, so the first `kss git push -u origin HEAD` is
+yours to make, and a repository that merely contains the store is never touched.
+
+If the push fails (no connection, say), the commits stay here and go at the next
+lock; `kss status` says they are waiting. A lock from the timer or the screen
+has nowhere to print that. The window shows a clash in a banner, but not the
+other messages. If two machines changed the same secret while out of
+touch, git cannot merge the encrypted files: `kss` leaves your copy as it is and
+says so. `kss git pull --rebase` shows the clash; keep one version and redo the
+other by hand.
 
 The store's pre-commit check lives in `.git/hooks`, which git does not clone.
 `kss init --git` on a cloned store adds it, and touches nothing else.
@@ -530,10 +570,6 @@ refuses a name that differs only in case from one already in the store, on
 both systems, and finds a secret only by its own spelling. A store that
 already has such a pair fails `kss check`: rename one on Linux with
 `kss secret rename`.
-
-Two machines that add different files merge without trouble. If two edit the
-same secret before syncing, git cannot merge the encrypted files, so you keep
-one version and redo the other change by hand.
 
 **A lost or stolen machine.** The key file on it is locked with your
 passphrase, and the repository holds nothing that opens without the key file.
