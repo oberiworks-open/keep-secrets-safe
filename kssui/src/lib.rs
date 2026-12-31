@@ -112,6 +112,7 @@ pub fn run() {
             commands::lock,
             commands::stores,
             commands::list,
+            commands::read_only,
             commands::show,
             commands::add,
             commands::remove,

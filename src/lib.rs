@@ -3,6 +3,7 @@
 //! drift apart.
 
 pub mod agent;
+pub mod claim;
 pub mod crypto;
 pub mod edit;
 pub mod git;

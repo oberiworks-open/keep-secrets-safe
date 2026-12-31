@@ -81,12 +81,18 @@ enum Commands {
     Check,
     /// Unlock: ask for the passphrase once and keep the store open in a
     /// background agent. It locks again after 15 minutes (counted from now,
-    /// not from last use), when the screen locks, and on sleep or shutdown
+    /// not from last use), when the screen locks, and on sleep or shutdown.
+    /// While a store shared through a git remote is unlocked here, other
+    /// machines can only read it
     Unlock {
         /// How long until it locks: 90s, 15m, 1h [default: KSS_LOCK_AFTER,
         /// else lock_after in ~/.config/keepsecretssafe/config.toml, else 15m]
         #[arg(long)]
         timeout: Option<String>,
+        /// For a shared store that another machine has unlocked: make this
+        /// the machine that can change it. For one that is lost or stuck
+        #[arg(long)]
+        take_over: bool,
     },
     /// Lock now: the agent forgets the key and exits
     Lock,
@@ -189,10 +195,12 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Commands::Init { git } => init(&root, git),
         Commands::Passwd => passwd(&root),
-        Commands::Unlock { timeout } => agent::unlock(&root, timeout.as_deref()),
+        Commands::Unlock { timeout, take_over } => {
+            agent::unlock(&root, timeout.as_deref(), take_over)
+        }
         Commands::Lock => agent::lock(),
-        Commands::Status => status(),
-        Commands::Agent { lock_at } => return agent::serve(lock_at),
+        Commands::Status => status(&root),
+        Commands::Agent { lock_at } => return agent::serve(lock_at, &root),
         Commands::Store { command } => store_cmd(&root, command),
         command => match Store::open(&root) {
             Err(e) => Err(e),
@@ -474,8 +482,9 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 /// `kss status`: whether the agent is unlocked and which store's key it holds.
-fn status() -> Done {
+fn status(root: &Path) -> Done {
     let mut lines = agent::status()?;
+    lines.extend(keepsecretssafe::claim::status_line(root));
     let open = agent::public_keys();
     if !open.is_empty() {
         let dir = stores::stores_dir()?;
