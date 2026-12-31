@@ -29,6 +29,13 @@ for f in kss kssui install.sh uninstall.sh RELEASE_NOTES.md LICENSE NOTICE READM
   check "the bundle holds $f" test -f "$bundle/$f"
 done
 
+KSS_OS=macos "$root/scripts/package-release.sh" 1.2.3 aarch64 "$work/fake" - "$work/mac" > /dev/null
+mac_files="$(tar -tzf "$work/mac/keepsecretssafe-1.2.3-aarch64-macos.tar.gz")"
+in_mac() { grep -qx "keepsecretssafe-1.2.3/$1" <<< "$mac_files"; }
+not_in_mac() { ! in_mac "$1"; }
+check "the macOS bundle holds kss" in_mac kss
+check "and not the Linux install script" not_in_mac install.sh
+
 home="$work/home"
 bin="$home/bin"
 share="$home/.local/share"

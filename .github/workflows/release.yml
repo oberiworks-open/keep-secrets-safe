@@ -11,15 +11,15 @@ name: Release
 #   3. builds kss and kssui together, for x86_64 and aarch64, and uploads one
 #      archive for each, holding both with the release notes, install.sh and uninstall.sh,
 #      so the two can never be different versions;
-#   4. publishes the draft, which creates the tag, only if both builds
+#      For macOS it builds kss alone, for Apple silicon and Intel;
+#   4. publishes the draft, which creates the tag, only if every build
 #      worked. If any failed, the draft is deleted and an issue is raised: no
 #      tag exists, so the version is still free.
 #
 # To retry after a failure, use "Run workflow" (not "Re-run failed jobs": the
 # draft is gone by then). The same button re-runs a release by hand.
 #
-# Linux only for now: kss's agent uses Unix sockets, XDG_RUNTIME_DIR and
-# Linux's PR_SET_DUMPABLE, so macOS and Windows need code changes first.
+# Windows is not built: kss's agent uses Unix sockets.
 
 on:
   push:
@@ -188,8 +188,60 @@ jobs:
             scripts/upload-release-asset.sh "${{ needs.draft.outputs.id }}" "$f"
           done
 
+  build-macos:
+    needs: [check, draft]
+    name: Build macOS ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      # write, to upload to the draft release
+      contents: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      ARCH: ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: aarch64
+          - runner: macos-15-intel
+            arch: x86_64
+    steps:
+      - name: Checkout
+        uses: lite-actions/git-checkout@90733d329cd6c632c7597660341002e1a1377c44 # v1.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - name: Build
+        env:
+          KSS_RELEASE_VERSION: ${{ env.VERSION }}
+        run: cargo build --release --locked -p keepsecretssafe --target "${ARCH}-apple-darwin"
+
+      - name: Test the binary
+        run: test "$("target/${ARCH}-apple-darwin/release/kss" --version)" = "kss $VERSION"
+
+      - name: Package
+        env:
+          KSS_OS: macos
+        run: >-
+          scripts/package-release.sh "$VERSION" "$ARCH"
+          "target/${ARCH}-apple-darwin/release/kss" - dist
+
+      - name: Upload to the draft
+        run: |
+          for f in dist/*; do
+            scripts/upload-release-asset.sh "${{ needs.draft.outputs.id }}" "$f"
+          done
+
   publish:
-    needs: [check, draft, build]
+    needs: [check, draft, build, build-macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -207,11 +259,12 @@ jobs:
           echo "Published v${VERSION}: ${url}"
 
   cleanup:
-    needs: [check, draft, build, publish]
+    needs: [check, draft, build, build-macos, publish]
     # A build or the publish failed after the draft was made.
     if: >-
       always() && needs.draft.result == 'success'
-      && (needs.build.result != 'success' || needs.publish.result != 'success')
+      && (needs.build.result != 'success' || needs.build-macos.result != 'success'
+      || needs.publish.result != 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
