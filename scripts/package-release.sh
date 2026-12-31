@@ -5,8 +5,9 @@
 #   scripts/package-release.sh VERSION ARCH KSS-BINARY KSSUI-BINARY OUT-DIR
 #
 # Writes OUT-DIR/keepsecretssafe-VERSION-ARCH-linux.tar.gz and its .sha256.
-# With KSS_OS=macos the archive is ...-ARCH-macos.tar.gz and holds kss only:
-# give KSSUI-BINARY as `-`.
+# With KSS_OS=macos the archive is ...-ARCH-macos.tar.gz, and kssui is in
+# "Keep Secrets Safe.app" with a kss of its own beside it. On a Mac the app is
+# signed ad hoc, which Apple silicon needs; it is not notarised.
 # Everything in the archive is under a keepsecretssafe-VERSION/ directory.
 set -euo pipefail
 
@@ -34,11 +35,22 @@ mkdir -p "$dir" "$out"
 
 install -m 755 "$kss" "$dir/kss"
 install -m 644 "$root/LICENSE" "$root/NOTICE" "$root/README.md" "$root/RELEASE_NOTES.md" "$dir/"
+install -m 755 "$root/scripts/install.sh" "$root/scripts/uninstall.sh" "$dir/"
 if [ "$os" = linux ]; then
   install -m 755 "$kssui" "$dir/kssui"
-  install -m 755 "$root/scripts/install.sh" "$root/scripts/uninstall.sh" "$dir/"
   install -m 644 "$root/kssui/packaging/kssui.desktop" "$dir/"
   install -m 644 "$root/kssui/icons/128x128.png" "$dir/kssui.png"
+else
+  app="$dir/Keep Secrets Safe.app/Contents"
+  mkdir -p "$app/MacOS" "$app/Resources"
+  install -m 755 "$kss" "$app/MacOS/kss"
+  install -m 755 "$kssui" "$app/MacOS/kssui"
+  install -m 644 "$root/kssui/icons/icon.icns" "$app/Resources/icon.icns"
+  sed "s/@VERSION@/$version/g" "$root/kssui/packaging/Info.plist" > "$app/Info.plist"
+  if command -v codesign > /dev/null; then
+    codesign --force --sign - "$app/MacOS/kss"
+    codesign --force --sign - "$dir/Keep Secrets Safe.app"
+  fi
 fi
 
 archive="${name}-${arch}-${os}.tar.gz"

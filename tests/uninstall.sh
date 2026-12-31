@@ -29,12 +29,31 @@ for f in kss kssui install.sh uninstall.sh RELEASE_NOTES.md LICENSE NOTICE READM
   check "the bundle holds $f" test -f "$bundle/$f"
 done
 
-KSS_OS=macos "$root/scripts/package-release.sh" 1.2.3 aarch64 "$work/fake" - "$work/mac" > /dev/null
-mac_files="$(tar -tzf "$work/mac/keepsecretssafe-1.2.3-aarch64-macos.tar.gz")"
-in_mac() { grep -qx "keepsecretssafe-1.2.3/$1" <<< "$mac_files"; }
-not_in_mac() { ! in_mac "$1"; }
-check "the macOS bundle holds kss" in_mac kss
-check "and not the Linux install script" not_in_mac install.sh
+KSS_OS=macos "$root/scripts/package-release.sh" 1.2.3 aarch64 "$work/fake" "$work/fake" "$work/mac" > /dev/null
+mkdir "$work/mac/unpacked"
+tar -xzf "$work/mac/keepsecretssafe-1.2.3-aarch64-macos.tar.gz" -C "$work/mac/unpacked"
+mac="$work/mac/unpacked/keepsecretssafe-1.2.3"
+app="Keep Secrets Safe.app"
+for f in kss install.sh uninstall.sh "$app/Contents/MacOS/kssui" "$app/Contents/MacOS/kss" \
+  "$app/Contents/Resources/icon.icns"; do
+  check "the macOS bundle holds $f" test -f "$mac/$f"
+done
+check "the app says its version" grep -q '<string>1.2.3</string>' "$mac/$app/Contents/Info.plist"
+
+mac_home="$work/mac/home"
+mac_run() {
+  local script="$1"
+  shift
+  env -u XDG_DATA_HOME -u XDG_CONFIG_HOME -u KSS_STORE -u CARGO_HOME \
+    HOME="$mac_home" PATH="/usr/bin:/bin" "$mac/$script" "$@" > /dev/null
+}
+check "the macOS install works" mac_run install.sh
+check "it puts kss in ~/.local/bin" test -x "$mac_home/.local/bin/kss"
+check "and the app in ~/Applications" test -x "$mac_home/Applications/$app/Contents/MacOS/kssui"
+check "installing again is fine" mac_run install.sh
+check "the macOS uninstall works" mac_run uninstall.sh --bin-dir "$mac_home/.local/bin"
+check "kss is gone" test ! -e "$mac_home/.local/bin/kss"
+check "so is the app" test ! -e "$mac_home/Applications/$app"
 
 home="$work/home"
 bin="$home/bin"

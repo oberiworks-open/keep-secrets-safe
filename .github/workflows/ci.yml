@@ -63,7 +63,7 @@ jobs:
       - name: Tests
         run: cargo test --locked --workspace
 
-  # kss on macOS, on Apple silicon and on Intel.
+  # kss and kssui on macOS, on Apple silicon and on Intel.
   macos:
     name: macos (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
@@ -81,7 +81,12 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --component clippy
           rustup default stable
+      - name: Install what kssui needs
+        run: scripts/install-kssui-build-deps.sh
+      - name: Build the front end
+        working-directory: kssui/ui
+        run: trunk build --release
       - name: Clippy
-        run: cargo clippy --locked --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Tests
-        run: cargo test --locked
+        run: cargo test --locked --workspace
