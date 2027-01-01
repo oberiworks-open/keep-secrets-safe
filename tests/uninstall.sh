@@ -65,6 +65,8 @@ check "so is the app" gone "$shared/$app"
 if [ "$(id -u)" -ne 0 ]; then
   chmod 555 "$shared"
   check "without write access the install still works" mac_run install.sh
+  says_how() { HOME="$mac_home" KSS_APPS_DIR="$shared" PATH="/usr/bin:/bin" "$mac/install.sh" | grep -q Spotlight; }
+  check "and it says how to open the app" says_how
   check "and the app goes in ~/Applications" test -x "$mac_home/Applications/$app/Contents/MacOS/kssui"
   check "uninstall removes that copy" mac_run uninstall.sh --bin-dir "$mac_home/.local/bin"
   check "which is gone" gone "$mac_home/Applications/$app"

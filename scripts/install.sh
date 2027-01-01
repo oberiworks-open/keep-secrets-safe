@@ -88,6 +88,10 @@ if [ -d "$here/$app" ]; then
     echo "Removed the older copy in $HOME/Applications."
   fi
   echo "Installed kss in $bin_dir and Keep Secrets Safe in $apps."
+  # Finder's sidebar does not show this folder, so say how to find the app.
+  if [ "$apps" = "$HOME/Applications" ]; then
+    echo "Open it with Spotlight (Command-Space), or from the Applications folder in your home folder."
+  fi
   echo "If Keep Secrets Safe is running, quit it and open it again."
   echo "Downloaded with a browser? macOS will not open it until you run:"
   echo "  xattr -dr com.apple.quarantine \"$apps/$app\" \"$bin_dir/kss\""
