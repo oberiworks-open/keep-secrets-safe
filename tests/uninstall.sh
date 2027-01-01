@@ -41,19 +41,35 @@ done
 check "the app says its version" grep -q '<string>1.2.3</string>' "$mac/$app/Contents/Info.plist"
 
 mac_home="$work/mac/home"
+# Never the real /Applications.
+shared="$work/mac/Applications"
+mkdir -p "$shared"
 mac_run() {
   local script="$1"
   shift
   env -u XDG_DATA_HOME -u XDG_CONFIG_HOME -u KSS_STORE -u CARGO_HOME \
-    HOME="$mac_home" PATH="/usr/bin:/bin" "$mac/$script" "$@" > /dev/null
+    HOME="$mac_home" KSS_APPS_DIR="$shared" PATH="/usr/bin:/bin" "$mac/$script" "$@" > /dev/null
 }
+# A copy left by an earlier version.
+mkdir -p "$mac_home/Applications/$app"
 check "the macOS install works" mac_run install.sh
 check "it puts kss in ~/.local/bin" test -x "$mac_home/.local/bin/kss"
-check "and the app in ~/Applications" test -x "$mac_home/Applications/$app/Contents/MacOS/kssui"
+check "and the app in Applications" test -x "$shared/$app/Contents/MacOS/kssui"
+check "the older copy is removed" gone "$mac_home/Applications/$app"
 check "installing again is fine" mac_run install.sh
 check "the macOS uninstall works" mac_run uninstall.sh --bin-dir "$mac_home/.local/bin"
-check "kss is gone" test ! -e "$mac_home/.local/bin/kss"
-check "so is the app" test ! -e "$mac_home/Applications/$app"
+check "kss is gone" gone "$mac_home/.local/bin/kss"
+check "so is the app" gone "$shared/$app"
+
+# An account that cannot write to Applications. Root can write anything.
+if [ "$(id -u)" -ne 0 ]; then
+  chmod 555 "$shared"
+  check "without write access the install still works" mac_run install.sh
+  check "and the app goes in ~/Applications" test -x "$mac_home/Applications/$app/Contents/MacOS/kssui"
+  check "uninstall removes that copy" mac_run uninstall.sh --bin-dir "$mac_home/.local/bin"
+  check "which is gone" gone "$mac_home/Applications/$app"
+  chmod 755 "$shared"
+fi
 
 home="$work/home"
 bin="$home/bin"

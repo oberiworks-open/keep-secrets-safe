@@ -51,7 +51,8 @@ adds kssui, with its padlock icon, to your launcher and dock.
 Download `keepsecretssafe-<version>-<arch>-macos.tar.gz` (`aarch64` for Apple
 silicon, `x86_64` for Intel), unpack it and run `./install.sh`. It puts `kss`
 in `~/.local/bin` (or over the one on your `PATH`; `--bin-dir` chooses) and
-**Keep Secrets Safe** (`kssui`) in `~/Applications`. `./uninstall.sh` removes
+**Keep Secrets Safe** (`kssui`) in `/Applications`, or in `~/Applications` if
+your account cannot write there. `./uninstall.sh` removes
 both and keeps your store, key and settings. `cargo install --path .` builds
 `kss` alone.
 
