@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Installs kss and kssui from the release archive. On Linux, with kssui's
 # launcher entry and icon, which is also what gives its window an icon in the
-# dock. On macOS, kss on your PATH and "Keep Secrets Safe" in ~/Applications.
+# dock. On macOS, kss on your PATH and "Keep Secrets Safe" in /Applications, or
+# in ~/Applications for an account that cannot write there.
 #
 #   ./install.sh [--bin-dir DIR]
 #
@@ -68,11 +69,29 @@ fi
 
 if [ -d "$here/$app" ]; then
   install -m 755 "$here/kss" "$bin_dir/"
+  # /Applications is the folder Finder shows as Applications, but only
+  # administrators can write it, and only the owner can replace a copy there.
+  # KSS_APPS_DIR stands in for it in the tests.
+  shared="${KSS_APPS_DIR:-/Applications}"
   apps="$HOME/Applications"
+  if [ -w "$shared" ] && { [ ! -e "$shared/$app" ] || [ -w "$shared/$app/Contents" ]; }; then
+    apps="$shared"
+  elif [ -e "$shared/$app" ]; then
+    echo "note: $shared/$app belongs to another account and is left as it is"
+  fi
   mkdir -p "$apps"
   rm -rf "${apps:?}/$app"
   cp -R "$here/$app" "$apps/"
+  # Earlier versions installed here; two copies would be easy to confuse.
+  if [ "$apps" != "$HOME/Applications" ] && [ -d "$HOME/Applications/$app" ]; then
+    rm -rf "${HOME:?}/Applications/$app"
+    echo "Removed the older copy in $HOME/Applications."
+  fi
   echo "Installed kss in $bin_dir and Keep Secrets Safe in $apps."
+  # Finder's sidebar does not show this folder, so say how to find the app.
+  if [ "$apps" = "$HOME/Applications" ]; then
+    echo "Open it with Spotlight (Command-Space), or from the Applications folder in your home folder."
+  fi
   echo "If Keep Secrets Safe is running, quit it and open it again."
   echo "Downloaded with a browser? macOS will not open it until you run:"
   echo "  xattr -dr com.apple.quarantine \"$apps/$app\" \"$bin_dir/kss\""
