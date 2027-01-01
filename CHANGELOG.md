@@ -3,6 +3,12 @@
 All notable changes to this project are documented in this file,
 grouped by release and referenced by short commit SHA.
 
+## v0.15.1, 2027-01-01 ([1cd204d](https://github.com/oberiworks-open/keep-secrets-safe/commit/1cd204d))
+
+### Bug Fixes
+
+- install the macOS app into /Applications (ticket 043) ([1cd204d](https://github.com/oberiworks-open/keep-secrets-safe/commit/1cd204da605db343451b8a1cfa4e95741b729a79))
+
 ## v0.15.0, 2026-12-31 ([7643165](https://github.com/oberiworks-open/keep-secrets-safe/commit/7643165))
 
 ### Features
