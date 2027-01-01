@@ -75,14 +75,16 @@ done
 for apps in "${KSS_APPS_DIR:-/Applications}" "$HOME/Applications"; do
   app="$apps/Keep Secrets Safe.app"
   [ -d "$app" ] || continue
-  if [ "$dry_run" = true ]; then
-    echo "would remove $app"
-  elif [ -w "$apps" ] && [ -w "$app/Contents" ]; then
-    rm -rf -- "$app"
-    echo "removed $app"
-  else
+  # Checked before dry run, so that it says what a real run would do.
+  if [ ! -w "$apps" ] || [ ! -w "$app/Contents" ]; then
     echo "note: $app belongs to another account and is left as it is"
     continue
+  fi
+  if [ "$dry_run" = true ]; then
+    echo "would remove $app"
+  else
+    rm -rf -- "$app"
+    echo "removed $app"
   fi
   removed=$((removed + 1))
 done

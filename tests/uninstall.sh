@@ -70,6 +70,19 @@ if [ "$(id -u)" -ne 0 ]; then
   check "and the app goes in ~/Applications" test -x "$mac_home/Applications/$app/Contents/MacOS/kssui"
   check "uninstall removes that copy" mac_run uninstall.sh --bin-dir "$mac_home/.local/bin"
   check "which is gone" gone "$mac_home/Applications/$app"
+  # Another account's copy, which this one cannot write.
+  chmod 755 "$shared"
+  mkdir -p "$shared/$app/Contents"
+  chmod 555 "$shared/$app/Contents" "$shared"
+  leaves_it() {
+    local out
+    out="$(HOME="$mac_home" KSS_APPS_DIR="$shared" PATH="/usr/bin:/bin" "$mac/uninstall.sh" --bin-dir "$mac_home" "$@")"
+    [[ $out == *"$shared/$app belongs to another account"* && $out != *"remove $shared"* && $out != *"removed $shared"* ]]
+  }
+  check "a dry run says another account's app is left" leaves_it --dry-run
+  check "and a real run leaves it" leaves_it
+  check "so it is still there" test -d "$shared/$app"
+  chmod 755 "$shared/$app/Contents"
   chmod 755 "$shared"
 fi
 
